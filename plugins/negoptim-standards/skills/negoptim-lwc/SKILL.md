@@ -1,0 +1,100 @@
+---
+name: negoptim-lwc
+description: negOptim company standard for Lightning Web Components - bundle structure with properties.js, labels, Apex calls (initData/loadData with .then), wire naming, toasts through c/appHelper, template directives, base components and slds-table, naming and formatting. Use whenever you create or change any LWC (.js, .html, .css, js-meta.xml) in a negOptim project. Takes priority over generic LWC skills.
+---
+
+# negOptim LWC standard
+
+## Company rules (apply to every negOptim skill)
+- This standard takes priority over generic Salesforce skills and personal habits. Use only the options listed as approved.
+- Do not introduce frameworks, layers, libraries or patterns the skills do not list. Reuse `NegoptimHelper`, `NegoptimBatch`, `c/appHelper` when they exist in the project or org; before deciding a helper is missing, run `node <this skill's base directory>/../../scripts/find-helpers.mjs` (checks the project and the default org; in a managed package only `global` members are visible). If it is really missing, say so in your summary instead of inventing one.
+- Load every negOptim skill the task touches (a component plus its controller and labels = `negoptim-lwc`, `negoptim-apex`, `negoptim-data-access`, `negoptim-metadata`).
+- Before finishing run the checker shipped with this plugin: `node <this skill's base directory>/../../scripts/check-standards.mjs <changed files or folders>` and fix every ERROR. In the summary list the decision ids you applied and any open choices.
+- In projects that contain `.negoptim-standards.json` a gate runs this checker before every deployment and before you finish, and blocks on errors. Fix each error with the approved alternative it names.
+- If an unapproved construct is truly the only valid option (for example a platform requirement), do not use it silently and do not edit `.negoptim-*.json`: write the case to `negoptim-exception-requests.md` (file, decision id, why, alternatives tried), stop and ask the user to get the Tech Lead's approval. Only a person adds the approved exception.
+
+Decision ids in brackets. Closed lists: use only approved options. CSS has no company decision yet: keep CSS minimal and use SLDS classes.
+
+## MUST rules
+
+### 1. Bundle structure [cx LWC Structure and properties, lwj-name]
+```
+invoiceManager/
+  invoiceManager.js
+  invoiceManager.html
+  invoiceManager.css
+  invoiceManager.js-meta.xml
+  properties.js        <- labels, object/field API names, resources, constants
+```
+- Component name: lowerCamelCase **derived from its Apex controller**: `InvoiceManagerController` → `invoiceManager`.
+- `properties.js` imports and exports every label, schema import, static resource and constant. The component imports them: `import { labels, API_NAMES, RESOURCES, PAGE_SIZE } from './properties';`. Child components may have their own `properties.js`.
+- Label object is named `labels` (camelCase); each key is the label import `LBL_Xxx` / `MSG_Xxx`.
+- Schema imports: object `<ObjectApiName>_OBJECT` (`import Invoice_OBJECT from '@salesforce/schema/Invoice__c';`); field = field API name (`import FiscalYear__c from '@salesforce/schema/Invoice__c.FiscalYear__c';`); on a name clash `<Object>_<Field>` (`Invoice_Name`).
+- Full template: `assets/properties.js.template`.
+
+### 2. No hard-coded user text [lwh-text, lwj-name]
+Every visible string (titles, button labels, column labels, messages, empty states, alternative text) is a custom label used as `{labels.LBL_Xxx}` in HTML or `labels.LBL_Xxx` in JS. Create the labels (`negoptim-metadata`).
+
+### 3. Loading state [cx LWC Loading, lwj-state]
+The loading flag is named `isLoading`: `@track isLoading = true;` while data loads; show `<lightning-spinner>` with `lwc:if={isLoading}`.
+
+### 4. Calling Apex [lwj-async, lwj-wirefn, lwj-adapters]
+- Start-up sequence: `connectedCallback()` calls `this.initData()`. `initData()` calls the Apex `initData` (settings, options, metadata) with `.then(...)`, then calls `this.loadData()` for the rows. Template: `assets/component.js.template`.
+- Imperative calls use **Promise `.then().catch()`**. `async`/`await` is **not approved**.
+- `@wire` is approved (wired property or wired function). Wired functions are named `get<Object><What>` (`getInvoiceRecord`, `getInvoiceObjectInfo`). When a component uses wires and `initData`, all wires must have returned before `initData()` runs.
+- LDS adapters approved: `getRecord`, `getObjectInfo`, `getPicklistValues`, `CurrentPageReference`. Not approved: GraphQL wire, `refreshApex()`.
+- Apex returning a JSON `String` is parsed with `JSON.parse(result)`.
+
+### 5. Errors and messages [lwj-err]
+Show errors and confirmations with `showNotification(this, title, message, variant)` imported from `c/appHelper`, or `LightningConfirm` / `LightningAlert` for dialogs. Not approved: `ShowToastEvent`, `lightning/toast`, `console.log`.
+```js
+import { showNotification } from 'c/appHelper';
+…
+.catch(error => {
+    this.isLoading = false;
+    showNotification(this, labels.LBL_Error, error?.body?.message || error?.message, 'error');
+});
+```
+
+### 6. Template [lwh-*]
+| Topic | Approved | Not approved |
+|---|---|---|
+| Conditions [lwh-cond] | `lwc:if` / `lwc:elseif` / `lwc:else` | `if:true` / `if:false` |
+| Lists [lwh-loop] | `for:each` + `for:item` + `key` | `iterator:` |
+| Data grids [lwh-base] | Lightning base components; HTML `<table class="slds-table …">` for grids | `lightning-datatable`, hand-written SLDS blueprint markup for components that exist as base components |
+| Classes [lwh-class] | static classes, class getters, `data-id`, `data-*` | — |
+| Dynamic [lwh-dyn] | `lightning-formatted-rich-text`, `lwc:is`, `lwc:spread` | `innerHTML`, `lwc:dom="manual"`, light DOM |
+| Forms [lwh-form] | `lightning-record-edit-form`, `lightning-input`/`combobox`, `lightning-formatted-*` | — |
+| Dialogs [lwh-modal] | `LightningConfirm` / `LightningAlert`, SLDS modal markup | `LightningModal` |
+
+### 7. JavaScript [lwj-*]
+| Topic | Approved | Not approved |
+|---|---|---|
+| Declarations [lwj-decl] | `const`, `let` | `var` |
+| Functions [lwj-func] | class methods, arrow functions | `function` keyword |
+| Equality [lwj-eq] | `===`/`!==`, `==`/`!=` | — |
+| Null [lwj-null] | `?.`, `??` | — |
+| Strings [lwj-str] | template literals (preferred), `+` | — |
+| Loops [lwj-iter] | `forEach` (preferred), `for…of`, `map`, `filter`, `find`, `reduce`, `for`, `for…in` | — |
+| Copies [lwj-copy] | spread `{ ...x }` (preferred), `JSON.parse(JSON.stringify())`, `Object.assign`, `structuredClone` | — |
+| State [lwj-state] | plain fields, `@track`, `@api` | — |
+| Public API [lwj-api] | `@api` property, method, getter/setter | — |
+| Lifecycle [lwj-life] | `connectedCallback`, `renderedCallback` (with or without guard), `disconnectedCallback` | — |
+| Events [lwj-event] | `CustomEvent`, pubsub | Lightning Message Service, `bubbles`/`composed` |
+| DOM [lwj-dom] | `this.template.querySelector(All)`, `lwc:ref` | — |
+| Navigation [lwj-nav] | `NavigationMixin` with `standard__recordPage`/`objectPage`/`webPage` | — |
+| Modules [lwj-i18n, lwj-modules] | `@salesforce/schema`, `@salesforce/i18n`, `@salesforce/customPermission`, `lightning/flowSupport`, `RefreshEvent` | `@salesforce/client/formFactor`, `CloseActionScreenEvent` |
+| Resources [lwj-res] | `loadScript`/`loadStyle` | ES module import of libraries |
+| Browser [lwj-global] | `setTimeout/setInterval`, `window/document`, storage, `fetch` | — |
+| Language [lwj-ts] | JavaScript | TypeScript |
+| Naming [lwj-name] | `handleXxx` event handlers, `UPPER_CASE` constants, `LBL_` label imports | `onXxx` handlers |
+| Format [lwj-fmt] | 4-space indent, single quotes | 2 spaces, double quotes |
+
+## Workflow
+1. Name the component after its controller; create `properties.js` first (labels, API names, constants).
+2. Write the Apex controller with `negoptim-apex` (`initData` / `loadData`).
+3. Build the JS from `assets/component.js.template`, the HTML with the template rules above.
+4. Create every label (`negoptim-metadata`).
+5. Run `node <this skill's base directory>/../../scripts/check-standards.mjs force-app/main/default/lwc/<name>` and fix every ERROR.
+
+Real example: `references/example.md`.

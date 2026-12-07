@@ -1,0 +1,36 @@
+/* Labels */
+import LBL_Invoice_Manager_Title from '@salesforce/label/c.LBL_Invoice_Manager_Title';
+import LBL_No_Item_To_Display from '@salesforce/label/c.LBL_No_Item_To_Display';
+import LBL_Error from '@salesforce/label/c.LBL_Error';
+/* Static Resource */
+import ExcelJSScript from '@salesforce/resourceUrl/ExcelJS';
+/* Objects */
+import Invoice_OBJECT from '@salesforce/schema/Invoice__c';
+/* Fields */
+// Invoice__c fields
+import AccDoc__c from '@salesforce/schema/Invoice__c.AccDoc__c';
+
+const prefix = Invoice_OBJECT.objectApiName.replace(/Invoice__c/gi, '');
+
+/* CONSTANTS */
+const labels = {
+    LBL_Invoice_Manager_Title,
+    LBL_No_Item_To_Display,
+    LBL_Error
+};
+
+const API_NAMES = {
+    prefix: prefix,
+    Invoice__c: {
+        objectApiName: Invoice_OBJECT.objectApiName,
+        AccDoc__c: AccDoc__c.fieldApiName
+    }
+};
+
+const RESOURCES = {
+    ExcelJSScript
+};
+
+const PAGE_SIZE = 200;
+
+export { labels, API_NAMES, RESOURCES, PAGE_SIZE };

@@ -1,0 +1,281 @@
+#!/usr/bin/env node
+/**
+ * negOptim standards checker (decision snapshot 2026-12-07).
+ * Usage: node standards/check-standards.mjs <file or folder> [...]
+ * Prints ERROR / WARN lines with the decision id and the approved alternative. Exit code 1 when an ERROR is found.
+ * Lexical checks only: they find common violations fast; they do not prove compliance.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const findings = [];
+const add = (level, id, file, line, msg) => findings.push({ level, id, file, line, msg });
+
+function walk(p, out) {
+    const st = fs.statSync(p);
+    if (st.isDirectory()) {
+        for (const f of fs.readdirSync(p)) {
+            if (f === 'node_modules' || f.startsWith('.')) continue;
+            walk(path.join(p, f), out);
+        }
+    } else out.push(p);
+}
+
+const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
+const lineOf = (src, idx) => src.slice(0, idx).split('\n').length;
+function each(re, src, fn) {
+    const r = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    let m;
+    while ((m = r.exec(src))) { fn(m); if (m[0] === '') r.lastIndex++; }
+}
+
+
+// ---- extra rules: [level, decision id, regex, message] ----
+const APEX_RULES = [
+    ['ERROR', 'apx-ann', /@(NamespaceAccessible|Deprecated)\b/, '@NamespaceAccessible / @Deprecated are not approved'],
+    ['ERROR', 'apx-oop', /\bimplements\b[^{]*\b(System\.)?Callable\b/, 'System.Callable is not approved'],
+    ['ERROR', 'apx-inner', /\bclass\s+\w+DTO\b/, 'DTO classes are not approved: inner <Purpose>Wrapper class'],
+    ['ERROR', 'apx-async', /\bDatabase\.(getCursor|Cursor)\b/, 'Apex Cursor is not approved'],
+    ['ERROR', 'apx-batch', /\bDatabase\.executeBatch\s*\(/, 'launch batches with NegoptimBatch.executeBatch(name, params, size)'],
+    ['ERROR', 'as-batchops', /\bDatabase\.RaisesPlatformEvents\b/, 'Database.RaisesPlatformEvents is not approved'],
+    ['ERROR', 'int-retry', /\bEventBus\.RetryableException\b/, 'retry patterns are not approved'],
+    ['ERROR', 'apx-restin', /@RestResource\b/, 'Apex REST is not approved: Invocable Apex or platform events'],
+    ['ERROR', 'int-xml', /\bXmlStream(Writer|Reader)\b|\bwebservice\s+static\b/, 'XmlStream / SOAP web services are not approved: Dom.Document'],
+    ['ERROR', 'int-files', /multipart\/form-data/, 'multipart form-data is not approved: ContentVersion'],
+    ['ERROR', 'sq-config', /\b\w+__mdt\.getInstance\s*\(/, '__mdt.getInstance() is not approved: getAll() or SOQL'],
+    ['ERROR', 'sq-search', /\[\s*FIND\b|\bSearch\.(query|find)\b/, 'SOSL is not approved: SOQL LIKE'],
+    ['ERROR', 'sq-order', /\bFOR\s+UPDATE\b/, 'FOR UPDATE is not approved'],
+    ['ERROR', 'apx-trigger', /\bTriggerHandler\b|\bTriggerAction\b/, 'trigger frameworks are not approved: Trg_<Object>_Handler']
+];
+const JS_RULES = [
+    ['ERROR', 'lwj-modules', /CloseActionScreenEvent/, 'CloseActionScreenEvent is not approved'],
+    ['ERROR', 'lwj-event', /\b(bubbles|composed)\s*:\s*true/, 'bubbles/composed events are not approved'],
+    ['ERROR', 'lwj-adapters', /lightning\/graphql/, 'GraphQL wire is not approved'],
+    ['ERROR', 'lwh-dyn', /\.innerHTML\s*=/, 'innerHTML is not approved'],
+    ['ERROR', 'lwh-dyn', /static\s+renderMode\s*=/, 'light DOM is not approved']
+];
+const applyRules = (list, file, src) => { for (const [level, id, re, msg] of list) each(re, src, (m) => add(level, id, file, lineOf(src, m.index), msg)); };
+
+function checkPaths(file, raw) {
+    const f = file.replace(/\\/g, '/');
+    const base = f.split('/').pop().split('.')[0];
+    const custom = base.replace(/__(c|mdt|e)$/, '');
+    const isCustom = /__(c|mdt|e)$/.test(base);
+    const bad = (id, msg) => add('ERROR', id, file, 1, msg);
+    if (/\/aura\//.test(f) && /\.(cmp|app|evt)$/.test(f)) bad('vfa-aura', 'Aura is not approved for new UI: use LWC');
+    if (/\/lwc\//.test(f) && f.endsWith('.ts')) bad('lwj-ts', 'TypeScript is not approved: JavaScript');
+    if (f.endsWith('.object-meta.xml') && isCustom && custom.includes('_')) bad(base.endsWith('__mdt') ? 'cfg-cmdt' : 'obj-name', `${base}: PascalCase without underscores`);
+    if (f.endsWith('.field-meta.xml')) {
+        if (isCustom && custom.includes('_')) bad('fld-name', `field ${base}: PascalCase without underscores`);
+        if (/<type>MasterDetail<\/type>/.test(raw)) bad('fld-reltype', 'master-detail is not approved: Lookup');
+        if (/<type>Summary<\/type>/.test(raw)) bad('fld-calc', 'roll-up summary is not approved: formula or Apex');
+        if (/<deleteConstraint>Restrict<\/deleteConstraint>/.test(raw)) bad('fld-rel', 'Restrict is not approved: SetNull');
+        if (!/<description>/.test(raw) && isCustom) add('WARN', 'fld-doc', file, 1, `field ${base} has no description`);
+    }
+    if (f.endsWith('.permissionset-meta.xml') && !/^[A-Z][A-Za-z0-9]*$/.test(base)) bad('cfg-ps', `permission set ${base}: PascalCase`);
+    if (/\.(flexipage|globalValueSet)-meta\.xml$/.test(f) && base.includes('_')) bad('cfg-names', `${base}: PascalCase without underscores`);
+    if (f.endsWith('.recordType-meta.xml') && base.includes('_')) bad('obj-misc', `record type ${base}: PascalCase`);
+    if (f.endsWith('.fieldSet-meta.xml') && !base.startsWith('FS_')) bad('obj-misc', `field set ${base}: FS_ prefix`);
+    if (f.endsWith('.flow-meta.xml')) {
+        if (/<processType>Flow<\/processType>/.test(raw) && !base.startsWith('SCREEN_')) bad('flw-name', 'screen flows start with SCREEN_');
+        if (/<processType>Workflow<\/processType>/.test(raw)) bad('flw-type', 'Process Builder is not approved');
+        if (/<triggerType>(Scheduled|PlatformEvent)<\/triggerType>/.test(raw)) bad('flw-type', 'scheduled / platform-event flows are not approved');
+        if (/<runInMode>SystemModeWithoutSharing<\/runInMode>/.test(raw)) bad('flw-mode', 'system context without sharing is not approved');
+    }
+}
+
+function checkApex(file, raw) {
+    const name = path.basename(file).replace(/\.(cls|trigger)$/, '');
+    const isTrigger = file.endsWith('.trigger');
+    const src = stripComments(raw);
+    const isTest = /@isTest/i.test(raw);
+    if (!/^\s*\/\*\*[\s\S]*?@author[\s\S]*?@description[\s\S]*?\*\//.test(raw)) {
+        add('ERROR', 'apx-doc', file, 1, 'file must start with the header /** @author … @date … @description … **/');
+    }
+    each(/\/\*(?!\*)/, raw, (m) => add('WARN', 'apx-doc', file, lineOf(raw, m.index), '/* */ block comment: use /** */ ApexDoc or //'));
+    applyRules(APEX_RULES.filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch')), file, src);
+    if (!isTest && /\bDatabase\.Batchable\b/.test(src) && !/\bBatchFactory\b/.test(src)) add('ERROR', 'apx-batch', file, 1, 'batches also implement BatchFactory');
+    if (isTrigger && /\bon\s+\w+ChangeEvent\b/.test(src)) add('ERROR', 'as-cdc', file, 1, 'change event triggers are not approved');
+    if (/implements\s+[^{]*\bQueueable\b/.test(src) && /System\.enqueueJob/.test(src)) add('ERROR', 'as-queue', file, 1, 'Queueable chaining is not approved');
+    each(/\bSystem\.Label\./, src, (m) => add('ERROR', 'apx-label', file, lineOf(src, m.index), 'System.Label.X is not approved: use Label.X'));
+    each(/\binherited\s+sharing\b/, src, (m) => add('ERROR', 'apx-share', file, lineOf(src, m.index), 'inherited sharing is not approved: declare with sharing or without sharing'));
+    if (!isTrigger && !isTest) {
+        const decl = /^\s*(?:public|global|private)?\s*(?:virtual\s+|abstract\s+)?(with sharing|without sharing)?\s*class\s+(\w+)/m.exec(src);
+        if (decl && !decl[1] && !/\b(with|without) sharing\s+class\s+/.test(src.slice(0, decl.index + decl[0].length))) {
+            add('ERROR', 'apx-share', file, lineOf(src, decl.index), `class ${decl[2]} must declare with sharing or without sharing`);
+        }
+    }
+    each(/\binterface\s+(I[A-Z]\w*)/, src, (m) => add('ERROR', 'apx-itype', file, lineOf(src, m.index), `interface ${m[1]}: no I prefix`));
+    if (/Ctrl$/.test(name) && (name.length - 4 + 'Controller'.length) <= 40) {
+        add('ERROR', 'apx-cname', file, 1, `${name}: use the Controller suffix; Ctrl only when <Name>Controller exceeds 40 characters`);
+    }
+    if (!isTrigger && /^[A-Z][a-zA-Z0-9]*_/.test(name) && !/^Trg_\w+_Handler$/.test(name) && !isTest) {
+        add('ERROR', 'apx-cstyle', file, 1, `${name}: class names are PascalCase without underscores (only Trg_<Object>_Handler)`);
+    }
+    each(/\b(?:public|private|global|protected)\s+(?:static\s+|override\s+|virtual\s+|abstract\s+)*[\w<>,.\s\[\]]+?\s+([A-Za-z_]\w*)\s*\(/, src, (m) => {
+        const method = m[1];
+        if (method === name || ['if', 'for', 'while', 'switch', 'catch', 'new', 'return'].includes(method)) return;
+        if (/^[A-Z]/.test(method) || method.includes('_')) {
+            add('ERROR', 'apx-mname', file, lineOf(src, m.index), `method ${method}: lowerCamelCase starting with a verb`);
+        }
+        if (/\bBoolean\s+\w+\s*\($/.test(m[0]) && !/^(is|has|can)[A-Z]/.test(method)) {
+            add('WARN', 'apx-mbool', file, lineOf(src, m.index), `Boolean method ${method}: start with is/has/can`);
+        }
+    });
+    each(/for\s*\([^;:)]*:\s*\[\s*SELECT/i, src, (m) => add('ERROR', 'apx-loop', file, lineOf(src, m.index), 'SOQL-for loop is not approved: query into a list first'));
+    each(/\.isEmpty\(\)/, src, (m) => add('WARN', 'apx-null', file, lineOf(src, m.index), 'isEmpty() was not selected by the lead: size() > 0 / != null'));
+    each(/\bCache\.(Org|Session)\b/, src, (m) => add('ERROR', 'apx-static', file, lineOf(src, m.index), 'Platform Cache is not approved: use a private static map cache'));
+    each(/\bFeatureManagement\.checkPermission\b/, src, (m) => add('ERROR', 'apx-perm', file, lineOf(src, m.index), 'FeatureManagement checks are not approved: UserInfo checks or permission-set access'));
+    each(/\bUserInfo\.getSessionId\(\)/, src, (m) => add('ERROR', 'apx-session', file, lineOf(src, m.index), 'UserInfo.getSessionId() is not approved: NegoptimHelper.getSessionId()'));
+    each(/\bJSON(Generator|Parser)\b/, src, (m) => add('ERROR', 'apx-json', file, lineOf(src, m.index), 'JSONGenerator/JSONParser are not approved'));
+    each(/\b(System\.Finalizer|attachFinalizer)\b/, src, (m) => add('ERROR', 'as-queue', file, lineOf(src, m.index), 'Transaction Finalizer is not approved'));
+    each(/WITH\s+SECURITY_ENFORCED|Security\.stripInaccessible/i, src, (m) => add('ERROR', 'sq-sec', file, lineOf(src, m.index), 'use WITH USER_MODE / AccessLevel.USER_MODE'));
+    each(/FIELDS\s*\(\s*ALL\s*\)/i, src, (m) => add('ERROR', 'sq-fields', file, lineOf(src, m.index), 'FIELDS(ALL) is not approved: list the fields'));
+    each(/\]\s*\[\s*0\s*\]/, src, (m) => add('ERROR', 'sq-result', file, lineOf(src, m.index), '[0] on a query is not approved: LIMIT 1 into a list or single SObject'));
+    each(/\[\s*SELECT\b/i, src, (m) => {
+        let depth = 0, i = m.index;
+        for (; i < src.length; i++) { if (src[i] === '[') depth++; else if (src[i] === ']' && --depth === 0) break; }
+        const q = src.slice(m.index, i);
+        if (!/WITH\s+(USER_MODE|SYSTEM_MODE)/i.test(q)) {
+            add('ERROR', 'sq-sec', file, lineOf(src, m.index), 'static SOQL without WITH USER_MODE (WITH SYSTEM_MODE only for system objects)');
+        }
+    });
+    each(/Database\.(query|queryWithBinds|countQuery|getQueryLocator)\s*\(([^;]*)\)\s*;/, src, (m) => {
+        if (m[1] !== 'getQueryLocator' && !/AccessLevel\.(USER_MODE|SYSTEM_MODE)/.test(m[2])) {
+            add('ERROR', 'sq-sec', file, lineOf(src, m.index), `Database.${m[1]} without AccessLevel.USER_MODE`);
+        }
+    });
+    if (!isTest) {
+        each(/^\s*(insert|update|upsert|delete|undelete)\s+[\w.()]+\s*;/m, src, (m) => add('ERROR', 'dml-style', file, lineOf(src, m.index), `${m[1]} statement in a production class: use Database.${m[1]}(rows[, false], AccessLevel.USER_MODE)`));
+    }
+    if (isTrigger) {
+        if (!/^Trg_\w+$/.test(name)) add('ERROR', 'apx-trigger', file, 1, `trigger ${name}: name it Trg_<Object>`);
+        if (!/NegoptimHelper\.isTriggerDisabled\(\s*'Trg_/.test(src)) add('ERROR', 'apx-tguard', file, 1, "first statement: if (NegoptimHelper.isTriggerDisabled('Trg_<Object>')) return;");
+        each(/switch\s+on\s+Trigger\.operationType/i, src, (m) => add('ERROR', 'trg-ctx', file, lineOf(src, m.index), 'route with Trigger.isBefore / isInsert …'));
+    } else if (!/Trg_\w+_Handler$/.test(name)) {
+        each(/\bTrigger\.(new|old|newMap|oldMap)\b/, src, (m) => add('WARN', 'trg-args', file, lineOf(src, m.index), 'handlers receive Trigger context as parameters'));
+    }
+}
+
+function checkLwcJs(file, raw) {
+    const src = stripComments(raw);
+    const isProps = path.basename(file) === 'properties.js';
+    applyRules(JS_RULES, file, src);
+    each(/\bawait\b|\basync\s+(?:function|\w+\s*\(|\()/, src, (m) => add('ERROR', 'lwj-async', file, lineOf(src, m.index), 'async/await is not approved: use .then().catch()'));
+    each(/\bvar\s+\w/, src, (m) => add('ERROR', 'lwj-decl', file, lineOf(src, m.index), 'var is not approved: const / let'));
+    each(/\bfunction\b/, src, (m) => add('ERROR', 'lwj-func', file, lineOf(src, m.index), 'function keyword is not approved: class method or arrow function'));
+    each(/console\.(log|debug|info)/, src, (m) => add('ERROR', 'lwj-err', file, lineOf(src, m.index), 'console.log is not approved: showNotification from c/appHelper'));
+    each(/ShowToastEvent|lightning\/toast|lightning\/platformShowToastEvent/, src, (m) => add('ERROR', 'lwj-err', file, lineOf(src, m.index), 'toasts go through showNotification from c/appHelper'));
+    each(/refreshApex|lightning\/uiGraphQLApi/, src, (m) => add('ERROR', 'lwj-adapters', file, lineOf(src, m.index), 'refreshApex / GraphQL wire are not approved'));
+    each(/lightning\/messageService/, src, (m) => add('ERROR', 'lwj-event', file, lineOf(src, m.index), 'Lightning Message Service is not approved: CustomEvent or pubsub'));
+    each(/LightningModal/, src, (m) => add('ERROR', 'lwh-modal', file, lineOf(src, m.index), 'LightningModal is not approved'));
+    each(/@salesforce\/client\/formFactor/, src, (m) => add('ERROR', 'lwj-i18n', file, lineOf(src, m.index), 'formFactor module is not approved'));
+    each(/^\s*(?:import|export)[^\n]*"[^"\n]*"/m, raw, (m) => add('WARN', 'lwj-fmt', file, lineOf(raw, m.index), 'use single quotes'));
+    each(/^ {2}(?! )\S/m, raw, (m) => add('WARN', 'lwj-fmt', file, lineOf(raw, m.index), 'indent with 4 spaces'));
+    if (!isProps) {
+        each(/from\s+['"]@salesforce\/(label|schema)\//, src, (m) => add('ERROR', 'lwc-properties', file, lineOf(src, m.index), 'labels and schema imports belong in properties.js'));
+        each(/\bon[A-Z]\w*\s*\([^)]*\)\s*\{/, src, (m) => add('WARN', 'lwj-name', file, lineOf(src, m.index), 'event handlers are named handleXxx'));
+        if (/\b(loading|isBusy|spinner)\s*=\s*(true|false)/.test(src) && !/\bisLoading\b/.test(src)) {
+            add('ERROR', 'lwc-loading', file, 1, 'the loading flag is named isLoading (@track isLoading = true)');
+        }
+    } else {
+        if (/\bexport\s*\{[^}]*\bLabels\b/.test(src)) add('ERROR', 'lwc-properties', file, 1, 'export the label object as labels (camelCase)');
+    }
+}
+
+function checkLwcHtml(file, raw) {
+    each(/\bif:(true|false)=/, raw, (m) => add('ERROR', 'lwh-cond', file, lineOf(raw, m.index), 'use lwc:if / lwc:elseif / lwc:else'));
+    each(/\biterator:\w+=/, raw, (m) => add('ERROR', 'lwh-loop', file, lineOf(raw, m.index), 'use for:each'));
+    each(/<lightning-datatable\b/, raw, (m) => add('ERROR', 'lwh-base', file, lineOf(raw, m.index), 'lightning-datatable is not approved: <table class="slds-table …"> with for:each'));
+    each(/lwc:dom="manual"/, raw, (m) => add('ERROR', 'lwh-dyn', file, lineOf(raw, m.index), 'lwc:dom="manual" is not approved'));
+    each(/\s(label|title|alternative-text|placeholder|message-when-[\w-]+)="([^"{][^"]*[A-Za-z][^"]*)"/, raw, (m) => add('ERROR', 'lwh-text', file, lineOf(raw, m.index), `hard-coded ${m[1]}="${m[2].slice(0, 40)}": use {labels.LBL_Xxx}`));
+    const body = raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+    each(/>([^<>]*[A-Za-z][^<>]*)</, body, (m) => {
+        const text = m[1].replace(/\{[^}]*\}/g, '').replace(/&\w+;/g, '').trim();
+        if (/[A-Za-z]{2,}/.test(text)) add('ERROR', 'lwh-text', file, lineOf(body, m.index), `hard-coded text "${text.slice(0, 40)}": use {labels.LBL_Xxx}`);
+    });
+}
+
+function checkLwcBundle(dir) {
+    const files = fs.readdirSync(dir);
+    const name = path.basename(dir);
+    if (!files.includes('properties.js') && files.some((f) => f.endsWith('.js') && !f.endsWith('.test.js'))) {
+        add('WARN', 'lwc-properties', dir, 1, `bundle ${name} has no properties.js (labels, API names, constants)`);
+    }
+    if (!/^[a-z][a-zA-Z0-9]*$/.test(name)) add('ERROR', 'lwj-name', dir, 1, `component ${name}: lowerCamelCase`);
+}
+
+function checkXml(file, raw) {
+    if (file.endsWith('.labels-meta.xml')) {
+        each(/<fullName>([^<]+)<\/fullName>/, raw, (m) => {
+            if (!/^(LBL|MSG)_/.test(m[1])) add('ERROR', 'cfg-label', file, lineOf(raw, m.index), `label ${m[1]}: prefix LBL_ (UI text) or MSG_ (messages)`);
+        });
+    }
+    each(/<apiVersion>(\d+)\.\d<\/apiVersion>/, raw, (m) => {
+        if (Number(m[1]) < 67) add('WARN', 'cfg-api', file, lineOf(raw, m.index), `apiVersion ${m[1]}: new files use 67.0`);
+    });
+    if (file.endsWith('.flow-meta.xml')) {
+        if (!/<description>/.test(raw)) add('ERROR', 'flw-doc', file, 1, 'flows need a description');
+        if (/<recordLookups>|<recordCreates>|<recordUpdates>|<actionCalls>/.test(raw) && !/<faultConnector>/.test(raw)) add('ERROR', 'flw-fault', file, 1, 'data elements and actions need fault paths');
+    }
+}
+
+const argv = process.argv.slice(2);
+const opt = (name) => { const i = argv.indexOf(name); if (i < 0) return null; return argv.splice(i, 2)[1]; };
+const flag = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
+const root = path.resolve(opt('--root') || '.');
+const logFile = opt('--log');
+const writeBaseline = flag('--update-baseline');
+const inputs = argv;
+if (!inputs.length) {
+    console.log('usage: node check-standards.mjs [--root dir] [--log file] [--update-baseline] <file or folder> [...]');
+    process.exit(2);
+}
+const files = [];
+for (const p of inputs) { if (fs.existsSync(p)) walk(p, files); else add('ERROR', 'input', p, 0, 'path not found'); }
+const bundles = new Set();
+for (const f of files) {
+    const raw = fs.readFileSync(f, 'utf8');
+    const inLwc = /[\\/]lwc[\\/]/.test(f);
+    if (/\.(cls|trigger)$/.test(f)) checkApex(f, raw);
+    else if (inLwc && f.endsWith('.js') && !f.endsWith('.test.js')) { checkLwcJs(f, raw); bundles.add(path.dirname(f)); }
+    else if (inLwc && f.endsWith('.html')) { checkLwcHtml(f, raw); bundles.add(path.dirname(f)); }
+    else if (f.endsWith('-meta.xml')) checkXml(f, raw);
+    checkPaths(f, raw);
+}
+for (const b of bundles) checkLwcBundle(b);
+
+const rel = (f) => path.relative(root, path.resolve(f)).replace(/\\/g, '/');
+const readJson = (name, fallback) => {
+    const p = path.join(root, name);
+    return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : fallback; // invalid JSON throws: fail closed
+};
+const lineText = (f) => { try { return fs.readFileSync(f.file, 'utf8').split('\n')[f.line - 1]?.trim() || ''; } catch { return ''; } };
+const key = (f) => `${rel(f.file)}|${f.id}|${lineText(f)}`;
+
+if (writeBaseline) {
+    const keys = findings.map(key);
+    fs.writeFileSync(path.join(root, '.negoptim-baseline.json'), JSON.stringify(keys, null, 1));
+    console.log(`baseline written: ${keys.length} existing findings will not block`);
+    process.exit(0);
+}
+// each baseline entry hides one occurrence, so a new copy of an old violation still fails
+const known = new Map();
+for (const k of readJson('.negoptim-baseline.json', [])) known.set(k, (known.get(k) || 0) + 1);
+const exceptions = readJson('.negoptim-exceptions.json', []);
+let baselined = 0, excepted = 0;
+const active = findings.filter((f) => {
+    const k = key(f);
+    if (known.get(k) > 0) { known.set(k, known.get(k) - 1); baselined++; return false; }
+    if (exceptions.some((e) => e.approvedBy && e.reason && e.id === f.id && e.file === rel(f.file))) { excepted++; return false; }
+    return true;
+});
+const errors = active.filter((f) => f.level === 'ERROR');
+for (const f of active) console.log(`${f.level} [${f.id}] ${f.file}:${f.line} ${f.msg}`);
+console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length} warnings, ${baselined} in baseline, ${excepted} approved exceptions`);
+if (logFile) {
+    fs.mkdirSync(path.dirname(path.resolve(logFile)), { recursive: true });
+    fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), files: files.length, errors: errors.length, baselined, excepted,
+        findings: active.map((f) => ({ ...f, file: rel(f.file) })) }) + '\n');
+}
+process.exit(errors.length ? 1 : 0);

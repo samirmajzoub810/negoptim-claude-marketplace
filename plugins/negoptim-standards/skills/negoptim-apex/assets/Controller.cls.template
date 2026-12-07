@@ -1,0 +1,48 @@
+/**
+ * @author ULiT
+ * @date DD-MM-YYYY
+ * @description Controller of the <componentName> Lightning Web Component
+**/
+public with sharing class <Name>Controller {
+
+    /**
+     * @description Returns everything the component needs when it opens (settings, options, metadata)
+     * @return JSON of InitWrapper
+     */
+    @AuraEnabled
+    public static String initData() {
+        try {
+            InitWrapper result = new InitWrapper();
+            // fill result
+            return JSON.serialize(result);
+        } catch (QueryException qe) {
+            NegoptimHelper.getInaccessibleFields(qe);
+            throw new AuraHandledException(qe.getMessage());
+        } catch (Exception ex) {
+            throw new AuraHandledException(ex.getMessage() + ' - Line ' + ex.getLineNumber());
+        }
+    }
+
+    /**
+     * @description Loads the rows shown by the component
+     * @return JSON of the rows
+     */
+    @AuraEnabled
+    public static String loadData(String filterJSON) {
+        try {
+            List<RowWrapper> rowList = new List<RowWrapper>();
+            // query WITH USER_MODE (see negoptim-data-access), fill rowList
+            return JSON.serialize(rowList);
+        } catch (Exception ex) {
+            throw new AuraHandledException(ex.getMessage() + ' - Line ' + ex.getLineNumber());
+        }
+    }
+
+    public class InitWrapper {
+        public String prefix { get; set; }
+    }
+
+    public class RowWrapper {
+        public String name { get; set; }
+    }
+}
