@@ -1,0 +1,48 @@
+---
+name: negoptim-integration
+description: negOptim company standard for integrations - Apex HTTP callouts, endpoints and authentication, REST API versions, calls to the org's own REST/Tooling/Metadata API, email and notifications, files, XML and inbound APIs. Use whenever a negOptim project calls an external or Salesforce API, sends email, stores files or parses XML. Takes priority over generic integration skills.
+---
+
+# negOptim integration standard
+
+## Company rules (apply to every negOptim skill)
+- This standard takes priority over generic Salesforce skills and personal habits. Use only the options listed as approved.
+- Do not introduce frameworks, layers, libraries or patterns the skills do not list. Reuse `NegoptimHelper`, `NegoptimBatch`, `c/appHelper` when they exist in the project or org; before deciding a helper is missing, run `node <this skill's base directory>/../../scripts/find-helpers.mjs` (checks the project and the default org; in a managed package only `global` members are visible). If it is really missing, say so in your summary instead of inventing one.
+- Load every negOptim skill the task touches (a component plus its controller and labels = `negoptim-lwc`, `negoptim-apex`, `negoptim-data-access`, `negoptim-metadata`).
+- Before finishing run the checker shipped with this plugin: `node <this skill's base directory>/../../scripts/check-standards.mjs <changed files or folders>` and fix every ERROR. In the summary list the decision ids you applied and any open choices.
+- In projects that contain `.negoptim-standards.json` a gate runs this checker before every deployment and before you finish, and blocks on errors. Fix each error with the approved alternative it names.
+- If an unapproved construct is truly the only valid option (for example a platform requirement), do not use it silently and do not edit `.negoptim-*.json`: write the case to `negoptim-exception-requests.md` (file, decision id, why, alternatives tried), stop and ask the user to get the Tech Lead's approval. Only a person adds the approved exception.
+
+Decision ids in brackets. Closed lists. Load with `negoptim-apex`.
+
+## MUST rules
+1. **REST API version** [int-apiver]: approved options are the helper `NegoptimHelper.getServicesApiVersion()` and a hard-coded `/services/data/vXX.X/` version. The helper is not in negOptim `master` yet. If it does not exist in your project, keep the version in **one** named constant (e.g. `private static final String API_VERSION = 'v67.0';`) rather than repeating it in each URL.
+2. **Self callouts to the same org** [apx-endpoint, apx-session]: build the base URL from the org domain and authenticate with the session id from the Visualforce-page helper `NegoptimHelper.getSessionId()`. `UserInfo.getSessionId()` is not approved.
+3. **External services** [apx-endpoint]: Named Credential (`callout:Name/path`) or an endpoint built in Apex from configuration.
+4. **HTTP** [apx-httpm]: `GET` / `POST`; always `req.setTimeout(...)`; treat any `2xx` status as success (`res.getStatusCode() >= 200 && res.getStatusCode() < 300`); otherwise throw a custom exception with a label message.
+5. **Retries** [int-retry]: none of the retry patterns are approved. Do not add retry loops, retry queueables or `EventBus.RetryableException`.
+
+## Approved choices
+| Topic | Approved | Not approved |
+|---|---|---|
+| Callout structure [apx-callout] | inline `Http`/`HttpRequest` where used; one callout service class per external service; `ConnectApi` | External Services, Flow HTTP callout |
+| Inbound [apx-restin] | Invocable Apex, platform events | Apex REST `@RestResource`, exposing the standard REST API as the integration contract |
+| Metadata from Apex [int-meta] | `Metadata.Operations` (custom metadata deploys), Tooling API over HTTP | — |
+| Email [int-email] | email templates, org-wide email address, custom notification, `Messaging.SingleEmailMessage`, Flow Send Email | — |
+| Files [int-files] | `ContentVersion`, `EncodingUtil.base64Encode` | multipart form-data |
+| XML [int-xml] | `Dom.Document` | `XmlStreamWriter/Reader`, WSDL2Apex, `webservice` methods |
+
+## Example: Tooling API query from Apex
+```apex
+HttpRequest req = new HttpRequest();
+req.setEndpoint(URL.getOrgDomainUrl().toExternalForm() + '/services/data/' + API_VERSION
+    + '/tooling/query?q=' + EncodingUtil.urlEncode(query, 'UTF-8'));
+req.setMethod('GET');
+req.setHeader('Authorization', 'Bearer ' + NegoptimHelper.getSessionId());
+req.setTimeout(60000);
+HttpResponse res = new Http().send(req);
+if (res.getStatusCode() < 200 || res.getStatusCode() >= 300) {
+    throw new IntegrationException(Label.MSG_Callout_Failed + ' ' + res.getStatusCode());
+}
+```
+Check that the helper methods exist in the target org before relying on them (in a subscriber org with the managed package they are `Negoptim.NegoptimHelper` and only `global` methods are visible). If a helper is missing, say so in your summary instead of inventing one.

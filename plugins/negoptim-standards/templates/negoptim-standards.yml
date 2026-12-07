@@ -1,0 +1,19 @@
+name: negOptim standards
+on: [pull_request]
+jobs:
+  standards:
+    name: negOptim standards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # Runs the checker from the target branch, so a pull request cannot weaken its own check.
+      - run: git fetch origin ${{ github.base_ref }} --depth=1 && git show origin/${{ github.base_ref }}:standards/check-standards.mjs > /tmp/check-standards.mjs
+      - run: node /tmp/check-standards.mjs --root . --log negoptim-findings.log __DIRS__
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: negoptim-findings
+          path: negoptim-findings.log

@@ -1,0 +1,42 @@
+---
+name: negoptim-async
+description: negOptim company standard for asynchronous Apex - Batch Apex with NegoptimBatch and BatchFactory, Queueable, Schedulable, @future, platform events and Change Data Capture. Use whenever you create or change a batch, queueable, scheduled job, event publisher or subscriber in a negOptim project. Takes priority over generic async Apex skills.
+---
+
+# negOptim async standard
+
+## Company rules (apply to every negOptim skill)
+- This standard takes priority over generic Salesforce skills and personal habits. Use only the options listed as approved.
+- Do not introduce frameworks, layers, libraries or patterns the skills do not list. Reuse `NegoptimHelper`, `NegoptimBatch`, `c/appHelper` when they exist in the project or org; before deciding a helper is missing, run `node <this skill's base directory>/../../scripts/find-helpers.mjs` (checks the project and the default org; in a managed package only `global` members are visible). If it is really missing, say so in your summary instead of inventing one.
+- Load every negOptim skill the task touches (a component plus its controller and labels = `negoptim-lwc`, `negoptim-apex`, `negoptim-data-access`, `negoptim-metadata`).
+- Before finishing run the checker shipped with this plugin: `node <this skill's base directory>/../../scripts/check-standards.mjs <changed files or folders>` and fix every ERROR. In the summary list the decision ids you applied and any open choices.
+- In projects that contain `.negoptim-standards.json` a gate runs this checker before every deployment and before you finish, and blocks on errors. Fix each error with the approved alternative it names.
+- If an unapproved construct is truly the only valid option (for example a platform requirement), do not use it silently and do not edit `.negoptim-*.json`: write the case to `negoptim-exception-requests.md` (file, decision id, why, alternatives tried), stop and ask the user to get the Tech Lead's approval. Only a person adds the approved exception.
+
+Decision ids in brackets. Closed lists. Load with `negoptim-apex` and `negoptim-data-access`.
+
+## Choosing the tool [apx-async]
+Approved: Batch Apex (large volumes), Queueable, Schedulable (to start jobs on a schedule), `@future`. Not approved: Apex Cursor, scheduled flows.
+
+## Batch Apex: MUST follow the negOptim structure [apx-batch, as-batchops]
+1. Class implements `Database.Batchable<SObject>` **and** `BatchFactory` (add `Database.Stateful` when state is kept). Name ends with `Batch`.
+2. Standard members: `private NegoptimBatch nb;` and `private String query;`.
+3. An empty constructor (needed by `BatchFactory`) plus the working constructor. Working constructor order: (a) create `nb`, (b) build the query, adding each condition only when its parameter is not empty, (c) log the parameters with `nb.logParameter(...)`.
+4. `getBatchInstance(Map<String, Object> paramsMap)` reads the parameters and returns the configured batch.
+5. `start()` returns `Database.getQueryLocator(query)` (or an Iterable when the source is not a query).
+6. `execute()` uses the boilerplate: savepoint, try, `catch (DmlException e)` with rollback and `nb.logError(...)`, `catch (Exception e)` with rollback and `nb.logError(e)`, then `nb.incrementBatchIndex()` (stateful) or `nb.saveLog(bc)` (stateless).
+7. `finish()` calls `nb.saveLog(bc)`; chain the next batch here when needed; notify the user with a custom notification when useful.
+8. **Launch** through `NegoptimBatch.executeBatch('<BatchClassName>', paramsMap, batchSize)`, never `Database.executeBatch(new X())` directly.
+
+Full skeleton: `assets/Batch.cls.template`. Real example: `references/batch-example.md`.
+
+## Queueable [as-queue]
+Approved: data passed through the constructor; `AsyncOptions` with a delay. Not approved: Queueable chaining, Transaction Finalizer.
+
+## Scheduling [as-sched]
+Approved: a separate `<Name>Schedulable` class whose `execute()` starts the batch; `System.scheduleBatch()` for one-off delayed runs; a batch that also `implements Schedulable`. Not approved: cron expression built inline in code (keep it a named constant), scheduled flows.
+
+## Platform events and CDC [as-pe-pub, as-pe-sub, as-cdc]
+- Publish with `EventBus.publish()` and check every `Database.SaveResult`. Publishing from Flow is not approved.
+- Subscribe with `lightning/empApi` (LWC), an Apex platform-event trigger, or CometD. Not approved: platform-event-triggered flows.
+- CDC: change event channels only. Not approved: change event triggers.

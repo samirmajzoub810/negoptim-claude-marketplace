@@ -1,0 +1,72 @@
+---
+name: negoptim-data-access
+description: negOptim company standard for SOQL, dynamic queries, query security mode, DML statements vs Database methods, partial success, savepoints, upsert and Apex managed sharing. Use whenever Apex code in a negOptim project reads or writes records (any SELECT, Database.query, insert/update/upsert/delete). Takes priority over generic SOQL skills.
+---
+
+# negOptim data access standard
+
+## Company rules (apply to every negOptim skill)
+- This standard takes priority over generic Salesforce skills and personal habits. Use only the options listed as approved.
+- Do not introduce frameworks, layers, libraries or patterns the skills do not list. Reuse `NegoptimHelper`, `NegoptimBatch`, `c/appHelper` when they exist in the project or org; before deciding a helper is missing, run `node <this skill's base directory>/../../scripts/find-helpers.mjs` (checks the project and the default org; in a managed package only `global` members are visible). If it is really missing, say so in your summary instead of inventing one.
+- Load every negOptim skill the task touches (a component plus its controller and labels = `negoptim-lwc`, `negoptim-apex`, `negoptim-data-access`, `negoptim-metadata`).
+- Before finishing run the checker shipped with this plugin: `node <this skill's base directory>/../../scripts/check-standards.mjs <changed files or folders>` and fix every ERROR. In the summary list the decision ids you applied and any open choices.
+- In projects that contain `.negoptim-standards.json` a gate runs this checker before every deployment and before you finish, and blocks on errors. Fix each error with the approved alternative it names.
+- If an unapproved construct is truly the only valid option (for example a platform requirement), do not use it silently and do not edit `.negoptim-*.json`: write the case to `negoptim-exception-requests.md` (file, decision id, why, alternatives tried), stop and ask the user to get the Tech Lead's approval. Only a person adds the approved exception.
+
+Decision ids in brackets. Closed lists: use only approved options. Load together with `negoptim-apex`.
+
+## MUST rules
+1. **Security mode on every query and DML** [sq-sec, apx-crud]
+   - Static SOQL: `WITH USER_MODE`. Dynamic SOQL and `Database.*` DML: `AccessLevel.USER_MODE`.
+   - `WITH SYSTEM_MODE` / `AccessLevel.SYSTEM_MODE` **only** for system objects that cannot be granted through permission sets (for example `User`, `AsyncApexJob`, `CronTrigger`). Write the reason in a `//` comment.
+   - Before insert/update/upsert in generic, describe-driven code you may also call `NegoptimHelper.checkFLS(AccessType.CREATABLE|UPDATABLE, rows)`.
+   - Not approved: `WITH SECURITY_ENFORCED`, `Security.stripInaccessible()`.
+2. **DML style** [dml-style]
+   - Production classes: `Database.insert(rows)` / `Database.update(rows)` (all-or-none), or `Database.insert(rows, false)` when partial success is wanted.
+   - Plain DML statements (`insert rows;`) **only in test classes**.
+3. **Partial success** [dml-partial]: loop over `Database.SaveResult` and handle failures, or catch `DmlException`. Never ignore results.
+4. **No queries or DML inside loops** [apx-limits]. Query once with `IN :idSet` and map the results.
+5. **Injection** [sq-dyn]: bind variables (`Database.queryWithBinds`, `:var`) or `String.escapeSingleQuotes()`. Plain concatenation only for non-text values (Ids, numbers, dates).
+
+## Approved choices
+| Topic | Approved | Not approved |
+|---|---|---|
+| Query form [sq-form] | static SOQL, `Database.queryWithBinds()`, `Database.query()` | — |
+| Fields [sq-fields] | explicit field list; list built from describe | `FIELDS(ALL)` |
+| Filters [sq-filter] | `IN :list`, `= :var`, date literals, `LIKE :pattern` | — |
+| Order/limit [sq-order] | `ORDER BY`, `LIMIT`, `OFFSET` | `FOR UPDATE` |
+| Relationships [sq-rel] | parent `__r.Field`, child subquery, separate queries + Map | — |
+| Results [sq-result] | `List<SObject>`, `new Map<Id, SObject>([…])`, single SObject with `LIMIT 1` | `[…][0]` index |
+| Aggregates [sq-agg] | `AggregateResult` + `GROUP BY`, `COUNT()` / `Database.countQuery` | summing in Apex |
+| Search [sq-search] | SOQL `LIKE` | SOSL |
+| Config [sq-config] | `X__mdt.getAll()`, SOQL on `__mdt`, custom setting `getInstance()` | `X__mdt.getInstance()` |
+| Describe [sq-schema] | `SObjectType.X.fields.Y`, `getDescribe().fields.getMap()`, `getDescribe()`, `Schema.getGlobalDescribe()` | — |
+| Savepoint [dml-sp] | `Database.setSavepoint()` / `Database.rollback(sp)` around multi-step writes | — |
+| Upsert [dml-upsert] | `Database.upsert(rows, X__c.ExternalId__c, false)` | query then insert/update |
+| Sharing [dml-share] | `__Share` records for Apex managed sharing | — |
+
+## Examples
+```apex
+// Approved
+List<Invoice__c> invoiceList = [
+    SELECT Id, Name, Contract__r.Name
+    FROM Invoice__c
+    WHERE Contract__c IN :contractIdSet
+    WITH USER_MODE
+    ORDER BY Name
+];
+Map<Id, Account> accountsByIdMap = new Map<Id, Account>([SELECT Id, Name FROM Account WHERE Id IN :accountIdSet WITH USER_MODE]);
+List<Database.SaveResult> saveResults = Database.update(invoiceList, false, AccessLevel.USER_MODE);
+for (Database.SaveResult item : saveResults) {
+    if (!item.isSuccess()) { /* collect item.getErrors() */ }
+}
+List<SObject> rows = Database.queryWithBinds(query, new Map<String, Object>{ 'contractIdSet' => contractIdSet }, AccessLevel.USER_MODE);
+
+// Not approved
+Invoice__c inv = [SELECT Id FROM Invoice__c][0];          // [0] index, no security mode
+update invoiceList;                                       // statement DML in production class
+[SELECT FIELDS(ALL) FROM Invoice__c LIMIT 200];           // FIELDS(ALL)
+```
+
+## Workflow
+Write the query with its security mode first, then the code around it. Run `node <this skill's base directory>/../../scripts/check-standards.mjs <files>` before finishing.

@@ -1,0 +1,47 @@
+# negoptim-standards (Claude Code plugin) v1.2.0
+
+The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
+
+| Part | What it does |
+|---|---|
+| 7 skills | Guide Claude while it writes: `negoptim-apex`, `-data-access`, `-async`, `-integration`, `-lwc`, `-legacy-ui`, `-metadata`. Loaded automatically when a task matches. |
+| `scripts/find-helpers.mjs` | Lists which negOptim helpers (`NegoptimHelper`, `NegoptimBatch`, `BatchFactory`, `c/appHelper`) exist in the project and the org, so Claude reuses them instead of guessing. |
+| `scripts/check-standards.mjs` | Scans Apex, triggers, LWC and metadata. Prints each finding with its decision id and the approved alternative. |
+| Gate (hooks) | In repositories that turned it on: runs the checker before every deploy command and before Claude finishes, and blocks on errors. Claude cannot edit the gate's files. |
+| `templates/negoptim-standards.yml` | GitHub Actions check for pull requests, using the checker from the target branch. |
+
+## 1. Install (each developer, once)
+```bash
+claude plugin marketplace add <git URL or path of the negoptim marketplace>
+claude plugin install negoptim-standards@negoptim
+```
+Restart Claude Code and check `/skills` (seven `negoptim-*` skills) and `/hooks`. Works in every project. The gate does nothing in repositories that have not turned it on.
+Update: `claude plugin marketplace update negoptim`. Requires Node.js 18+.
+
+## 2. Turn the gate on in a repository (a person does this once)
+```bash
+node ~/.claude/plugins/<…>/negoptim-standards/scripts/init-project.mjs .
+```
+`claude plugin details negoptim-standards` shows the install path. This creates:
+- `.negoptim-standards.json`, which turns the gate on;
+- `.negoptim-baseline.json`, which records today's existing violations so legacy code does not block work. New code, and new copies of old violations, still fail;
+- `.negoptim-exceptions.json`, the approved exceptions;
+- `standards/check-standards.mjs` and `.github/workflows/negoptim-standards.yml`, for CI.
+
+Commit them, put `.negoptim-*.json`, `standards/` and the workflow under the Tech Lead in `CODEOWNERS`, make the "negOptim standards" check required in branch protection, and add `.negoptim/` (the local findings log) to `.gitignore`.
+
+## 3. When the standard does not fit (exceptions)
+Claude must not use an unapproved construct silently. It writes the case to `negoptim-exception-requests.md` (file, decision id, reason, alternatives tried) and stops. The Tech Lead approves it by adding an entry to `.negoptim-exceptions.json`:
+```json
+[{ "id": "apx-perm", "file": "force-app/main/default/classes/X.cls", "reason": "…", "approvedBy": "Tech Lead name", "date": "2026-12-08" }]
+```
+Entries without `approvedBy` and `reason` are ignored. If the decision should change for everyone, update the standard and rebuild the plugin instead.
+
+## 4. Findings log
+Each gate run appends to `.negoptim/findings.log` (JSON lines: time, file, line, decision id, message). CI uploads it as an artifact.
+
+## Limits
+- The checker matches text patterns. It finds common violations; it does not prove compliance and cannot judge design. Human review stays.
+- It knows only the approved decisions. Syntax it has no rule for is not flagged as "new".
+- Hooks run on the developer's machine and can be turned off by someone with local admin rights; CI is the gate that cannot be skipped. For company-wide enforcement, deliver the plugin through managed settings.
+- No company decision yet for Testing, CSS & SLDS, Scripts & CI.

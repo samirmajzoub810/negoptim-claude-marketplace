@@ -1,0 +1,46 @@
+import { LightningElement, track } from 'lwc';
+import { labels } from './properties';
+import initData from '@salesforce/apex/InvoiceManagerController.initData';
+import loadData from '@salesforce/apex/InvoiceManagerController.loadData';
+import { showNotification } from 'c/appHelper';
+
+export default class InvoiceManager extends LightningElement {
+    @track isLoading = true;
+    labels = labels;
+    settings = {};
+    rows = [];
+
+    connectedCallback() {
+        this.initData();
+    }
+
+    initData() {
+        this.isLoading = true;
+        initData()
+            .then(result => {
+                this.settings = JSON.parse(result);
+                this.loadData();
+            })
+            .catch(error => {
+                this.isLoading = false;
+                showNotification(this, this.labels.LBL_Error, error?.body?.message || error?.message, 'error');
+            });
+    }
+
+    loadData() {
+        this.isLoading = true;
+        loadData({ filterJSON: JSON.stringify({}) })
+            .then(result => {
+                this.rows = JSON.parse(result);
+                this.isLoading = false;
+            })
+            .catch(error => {
+                this.isLoading = false;
+                showNotification(this, this.labels.LBL_Error, error?.body?.message || error?.message, 'error');
+            });
+    }
+
+    handleRefresh() {
+        this.initData();
+    }
+}

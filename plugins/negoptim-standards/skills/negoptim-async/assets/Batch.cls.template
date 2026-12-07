@@ -1,0 +1,56 @@
+/**
+ * @author ULiT
+ * @date DD-MM-YYYY
+ * @description <what the batch does>
+**/
+public with sharing class <Name>Batch implements Database.Batchable<SObject>, Database.Stateful, BatchFactory {
+    private NegoptimBatch nb;
+    private String query;
+
+    public <Name>Batch() {}
+
+    public <Name>Batch(String startedFrom, Set<Id> contractIdSet) {
+        this.nb = new NegoptimBatch(<Name>Batch.class.getName(), NegoptimBatch.BatchType.Stateful, startedFrom);
+        this.query = 'SELECT Id, Contract__c FROM Invoice__c WHERE Id != null';
+        if (contractIdSet != null && contractIdSet.size() > 0) {
+            this.query += ' AND Contract__c IN (\'' + String.join(new List<Id>(contractIdSet), '\', \'') + '\')';
+        }
+        nb.logParameter('query', this.query);
+        nb.logParameter('contractIdSet', contractIdSet);
+    }
+
+    public Database.Batchable<SObject> getBatchInstance(Map<String, Object> paramsMap) {
+        String startedFrom = (String) paramsMap.get('startedFrom');
+        Set<Id> contractIdSet = (Set<Id>) paramsMap.get('contractIdSet');
+        return new <Name>Batch(startedFrom, contractIdSet);
+    }
+
+    public Database.QueryLocator start(Database.BatchableContext bc) {
+        return Database.getQueryLocator(query);
+    }
+
+    public void execute(Database.BatchableContext bc, List<Invoice__c> scope) {
+        Savepoint sp = Database.setSavepoint();
+        try {
+            // work on scope
+        } catch (DmlException e) {
+            Database.rollback(sp);
+            nb.logError('Exception: ' + e.getMessage() + ' - ' + e.getLineNumber());
+        } catch (Exception e) {
+            Database.rollback(sp);
+            nb.logError(e);
+        }
+        nb.incrementBatchIndex();
+    }
+
+    public void finish(Database.BatchableContext bc) {
+        nb.saveLog(bc);
+    }
+}
+
+// Launch (from a controller, schedulable or another batch):
+// Map<String, Object> paramsMap = new Map<String, Object> {
+//     'startedFrom' => <Caller>.class.getName(),
+//     'contractIdSet' => contractIdSet
+// };
+// NegoptimBatch.executeBatch('<Name>Batch', paramsMap, 200);
