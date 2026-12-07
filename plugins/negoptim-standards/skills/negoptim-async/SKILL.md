@@ -27,6 +27,8 @@ Approved: Batch Apex (large volumes), Queueable, Schedulable (to start jobs on a
 6. `execute()` uses the boilerplate: savepoint, try, `catch (DmlException e)` with rollback and `nb.logError(...)`, `catch (Exception e)` with rollback and `nb.logError(e)`, then `nb.incrementBatchIndex()` (stateful) or `nb.saveLog(bc)` (stateless).
 7. `finish()` calls `nb.saveLog(bc)`; chain the next batch here when needed; notify the user with a custom notification when useful.
 8. **Launch** through `NegoptimBatch.executeBatch('<BatchClassName>', paramsMap, batchSize)`, never `Database.executeBatch(new X())` directly.
+   - **Unmanaged code in an org where negOptim is a managed package** (classes prefixed `Negoptim.`): the by-name call cannot find classes outside the package (it fails with `NullPointerException: Argument 'batchable' cannot be null`). Use the instance overload instead: `Negoptim.NegoptimBatch.executeBatch(new XBatch(startedFrom, …), batchSize)`. It is still the NegoptimBatch launcher.
+   - **Tests:** `NegoptimBatch` writes to the negOptim log object. Give the run-as test user the package's `Log` permission set (`[SELECT Id FROM PermissionSet WHERE Name = 'Log' AND NamespacePrefix = 'Negoptim' WITH SYSTEM_MODE]`, or with no namespace inside the negOptim package); otherwise the batch fails with `NoAccessException … Log__c`.
 
 Full skeleton: `assets/Batch.cls.template`. Real example: `references/batch-example.md`.
 
