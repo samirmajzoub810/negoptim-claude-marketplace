@@ -45,7 +45,16 @@ const APEX_RULES = [
     ['ERROR', 'sq-config', /\b\w+__mdt\.getInstance\s*\(/, '__mdt.getInstance() is not approved: getAll() or SOQL'],
     ['ERROR', 'sq-search', /\[\s*FIND\b|\bSearch\.(query|find)\b/, 'SOSL is not approved: SOQL LIKE'],
     ['ERROR', 'sq-order', /\bFOR\s+UPDATE\b/, 'FOR UPDATE is not approved'],
-    ['ERROR', 'apx-trigger', /\bTriggerHandler\b|\bTriggerAction\b/, 'trigger frameworks are not approved: Trg_<Object>_Handler']
+    ['ERROR', 'apx-trigger', /\bTriggerHandler\b|\bTriggerAction\b/, 'trigger frameworks are not approved: Trg_<Object>_Handler'],
+    ['ERROR', 'apx-callout', /\bExternalService\./, 'External Services are not approved: Http/HttpRequest or a callout service class'],
+    ['ERROR', 'apx-dec', /\bDouble\b/, 'Double is not approved: Decimal with setScale(n, RoundingMode) or Math.round()'],
+    ['ERROR', 'apx-limits', /\bLimits\.get\w+\s*\(/, 'Limits.get* checks are not approved: design for bulk (Set<Id> + Map)'],
+    ['ERROR', 'apx-names', /for\s*\(\s*[\w.<>, ]+\s+(rec|obj)\s*:/, 'loop variable: item for the outer loop, the object name for inner loops (not rec/obj)'],
+    ['ERROR', 'as-sched', /System\.schedule\s*\([^,]+,\s*'/, 'keep the cron expression in a named constant'],
+    ['ERROR', 'dml-partial', /^\s*Database\.(insert|update|upsert|delete)\s*\([^;]*\bfalse\b[^;]*\)\s*;/m, 'partial-success results are ignored: loop over the SaveResult list'],
+    ['ERROR', 'trg-hname', /\bvoid\s+On(Before|After)(Insert|Update|Delete|Undelete)\w*\s*\(/, 'handler methods are onBeforeInsert / onAfterUpdate (lowerCamel)'],
+    ['ERROR', 'apx-crud', /Security\.stripInaccessible/, 'stripInaccessible is not approved: WITH USER_MODE / AccessLevel.USER_MODE'],
+    ['ERROR', 'sq-sec', /\bFROM\s+\w+__c\b[^\]]*\bWITH\s+SYSTEM_MODE/i, 'WITH SYSTEM_MODE only for system objects that permission sets cannot grant']
 ];
 const JS_RULES = [
     ['ERROR', 'lwj-modules', /CloseActionScreenEvent/, 'CloseActionScreenEvent is not approved'],
@@ -72,15 +81,40 @@ function checkPaths(file, raw) {
         if (/<deleteConstraint>Restrict<\/deleteConstraint>/.test(raw)) bad('fld-rel', 'Restrict is not approved: SetNull');
         if (!/<description>/.test(raw) && isCustom) add('WARN', 'fld-doc', file, 1, `field ${base} has no description`);
     }
+    if (f.endsWith('.sharingRules-meta.xml')) add('WARN', 'dml-share', file, 1, 'sharing rules are not the approved option: Apex managed sharing (__Share)');
+    if (f.endsWith('.field-meta.xml') && isCustom) {
+        const label = (/<label>([^<]+)<\/label>/.exec(raw) || [])[1];
+        if (label && label.split(/\s+/).some((w) => /^[a-z]/.test(w) && !['of', 'and', 'or', 'by', 'to', 'in', 'on', 'for', 'the', 'a', 'an', 'per', 'vs', 'with'].includes(w))) add('ERROR', 'fld-label', file, 1, `field label "${label}": Title Case`);
+    }
     if (f.endsWith('.permissionset-meta.xml') && !/^[A-Z][A-Za-z0-9]*$/.test(base)) bad('cfg-ps', `permission set ${base}: PascalCase`);
     if (/\.(flexipage|globalValueSet)-meta\.xml$/.test(f) && base.includes('_')) bad('cfg-names', `${base}: PascalCase without underscores`);
     if (f.endsWith('.recordType-meta.xml') && base.includes('_')) bad('obj-misc', `record type ${base}: PascalCase`);
     if (f.endsWith('.fieldSet-meta.xml') && !base.startsWith('FS_')) bad('obj-misc', `field set ${base}: FS_ prefix`);
     if (f.endsWith('.flow-meta.xml')) {
+        if (/<actionType>externalService<\/actionType>/.test(raw)) bad('apx-callout', 'Flow HTTP callouts are not approved: Apex callout');
+        if (/<recordCreates>[\s\S]*?<object>\w+__e<\/object>/.test(raw)) bad('as-pe-pub', 'publishing platform events from Flow is not approved: EventBus.publish() in Apex');
         if (/<processType>Flow<\/processType>/.test(raw) && !base.startsWith('SCREEN_')) bad('flw-name', 'screen flows start with SCREEN_');
         if (/<processType>Workflow<\/processType>/.test(raw)) bad('flw-type', 'Process Builder is not approved');
         if (/<triggerType>(Scheduled|PlatformEvent)<\/triggerType>/.test(raw)) bad('flw-type', 'scheduled / platform-event flows are not approved');
         if (/<runInMode>SystemModeWithoutSharing<\/runInMode>/.test(raw)) bad('flw-mode', 'system context without sharing is not approved');
+    }
+}
+
+
+function checkLoops(file, src) {
+    const head = /\b(for|while)\s*\(/g;
+    let m;
+    while ((m = head.exec(src))) {
+        let i = src.indexOf(')', m.index), depth = 0;
+        for (let p = m.index + m[0].length - 1; p < src.length; p++) { if (src[p] === '(') depth++; else if (src[p] === ')' && --depth === 0) { i = p; break; } }
+        if (/^\s*\[\s*SELECT/i.test(src.slice(m.index, i))) continue; // SOQL-for loop is reported by apx-loop
+        const open = src.indexOf('{', i);
+        if (open < 0 || src.slice(i + 1, open).trim()) continue;
+        let d = 0, close = open;
+        for (let p = open; p < src.length; p++) { if (src[p] === '{') d++; else if (src[p] === '}' && --d === 0) { close = p; break; } }
+        const body = src.slice(open, close);
+        const hit = /\[\s*SELECT\b|\bDatabase\.(query|queryWithBinds|insert|update|upsert|delete)\s*\(|^\s*(insert|update|upsert|delete)\s+\w/im.exec(body);
+        if (hit) add('ERROR', 'apx-limits', file, lineOf(src, open + hit.index), 'SOQL or DML inside a loop: collect ids, query or write once outside the loop');
     }
 }
 
@@ -93,7 +127,8 @@ function checkApex(file, raw) {
         add('ERROR', 'apx-doc', file, 1, 'file must start with the header /** @author … @date … @description … **/');
     }
     each(/\/\*(?!\*)/, raw, (m) => add('WARN', 'apx-doc', file, lineOf(raw, m.index), '/* */ block comment: use /** */ ApexDoc or //'));
-    applyRules(APEX_RULES.filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch')), file, src);
+    checkLoops(file, src);
+    applyRules(APEX_RULES.filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch') && !(isTest && id === 'dml-partial')), file, src);
     if (!isTest && /\bDatabase\.Batchable\b/.test(src) && !/\bBatchFactory\b/.test(src)) add('ERROR', 'apx-batch', file, 1, 'batches also implement BatchFactory');
     if (isTrigger && /\bon\s+\w+ChangeEvent\b/.test(src)) add('ERROR', 'as-cdc', file, 1, 'change event triggers are not approved');
     if (/implements\s+[^{]*\bQueueable\b/.test(src) && /System\.enqueueJob/.test(src)) add('ERROR', 'as-queue', file, 1, 'Queueable chaining is not approved');
