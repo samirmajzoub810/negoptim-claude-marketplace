@@ -30,6 +30,7 @@ const HELP = 'Fix each ERROR with the approved alternative it names, then retry.
     + 'write the case to negoptim-exception-requests.md (file, decision id, reason, alternatives tried), stop and ask the user to get the Tech Lead\'s approval.';
 
 try {
+    if (process.env.NEGOPTIM_REVIEWER) process.exit(0); // the AI reviewer's own session is never gated
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
     const root = findRoot(input.cwd || process.cwd());
     if (!root) process.exit(0);
@@ -42,12 +43,19 @@ try {
         }
         const cmd = t.command || '';
         // reading the gate's files is fine; changing them is not
-        const writes = /(>|tee|sed\s+-i|(rm|mv|cp|del|copy|move|truncate)|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|writeFile|unlink)/i;
+        const writes = /(>|\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|writeFile|unlink)/i;
         if ((protectedFile.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: baseline and exception files can only be changed by a person.');
         const isDeploy = /\b(sf|sfdx)(\.cmd)?\b[^|;&\n]*\bdeploy\b/.test(cmd) || /\bdeploy\.(mjs|js|sh|ps1)\b/.test(cmd) || /force:(source|mdapi):deploy/.test(cmd);
         if (!isDeploy) process.exit(0);
         const r = check(root);
         if (r.status !== 0) block(`negOptim gate BLOCKED this deployment.\n${(r.stdout || r.stderr || 'checker failed').slice(-6000)}\n${HELP}`);
+        const cfg = JSON.parse(fs.readFileSync(path.join(root, '.negoptim-standards.json'), 'utf8') || '{}');
+        const ai = cfg.aiReview || 'required';
+        if (ai !== 'off') {
+            const a = spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6 });
+            if (a.status === 1) block(`negOptim AI review BLOCKED this deployment.\n${a.stdout.slice(-6000)}\n${HELP}`);
+            if (a.status !== 0 && ai === 'required') block(`negOptim gate: the AI review could not run, so the deployment is blocked.\n${(a.stdout || a.stderr || a.error?.message || '').slice(-1500)}\nAsk the user to check that the claude CLI is logged in, or to set "aiReview": "advisory" in .negoptim-standards.json (Tech Lead decision).`);
+        }
         process.exit(0);
     }
     if (mode === 'stop') {

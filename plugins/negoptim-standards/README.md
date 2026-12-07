@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.2.0
+# negoptim-standards (Claude Code plugin) v1.3.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -7,6 +7,7 @@ The negOptim company coding standard for Salesforce: seven Claude Code skills, a
 | 7 skills | Guide Claude while it writes: `negoptim-apex`, `-data-access`, `-async`, `-integration`, `-lwc`, `-legacy-ui`, `-metadata`. Loaded automatically when a task matches. |
 | `scripts/find-helpers.mjs` | Lists which negOptim helpers (`NegoptimHelper`, `NegoptimBatch`, `BatchFactory`, `c/appHelper`) exist in the project and the org, so Claude reuses them instead of guessing. |
 | `scripts/check-standards.mjs` | Scans Apex, triggers, LWC and metadata. Prints each finding with its decision id and the approved alternative. |
+| `scripts/ai-review.mjs` | Before a deployment, a separate read-only Claude session reviews the files changed since the last approved review against the skills, for judgment rules a script cannot check (parallel helpers, sums in Apex instead of aggregates, missing ApexDoc, …). Blocks on violations. |
 | Gate (hooks) | In repositories that turned it on: runs the checker before every deploy command and before Claude finishes, and blocks on errors. Claude cannot edit the gate's files. |
 | `templates/negoptim-standards.yml` | GitHub Actions check for pull requests, using the checker from the target branch. |
 
@@ -37,11 +38,14 @@ Claude must not use an unapproved construct silently. It writes the case to `neg
 ```
 Entries without `approvedBy` and `reason` are ignored. If the decision should change for everyone, update the standard and rebuild the plugin instead.
 
-## 4. Findings log
+## 4. AI review
+Set in `.negoptim-standards.json`: `"aiReview": "required"` (default: blocks if the review finds violations or cannot run), `"advisory"` (blocks on violations, allows if the review cannot run), or `"off"`. Only files changed since the last approved review are reviewed (state in `.negoptim/reviewed.json`). Each review is a `claude -p` call with the Sonnet model, read-only tools and a $3 cap; it typically takes 20–90 seconds.
+
+## 5. Findings log
 Each gate run appends to `.negoptim/findings.log` (JSON lines: time, file, line, decision id, message). CI uploads it as an artifact.
 
 ## Limits
-- The checker matches text patterns. It finds common violations; it does not prove compliance and cannot judge design. Human review stays.
+- The checker matches text patterns; the AI review covers judgment rules but is an LLM and can miss or over-report. Human review stays for design and business logic.
 - It knows only the approved decisions. Syntax it has no rule for is not flagged as "new".
 - Hooks run on the developer's machine and can be turned off by someone with local admin rights; CI is the gate that cannot be skipped. For company-wide enforcement, deliver the plugin through managed settings.
 - No company decision yet for Testing, CSS & SLDS, Scripts & CI.
