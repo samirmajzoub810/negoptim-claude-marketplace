@@ -5,6 +5,10 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/context-hook.mjs\"", "timeout": 30 }]
+      },
+      {
         "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
         "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" pre", "timeout": 300 }]
       }

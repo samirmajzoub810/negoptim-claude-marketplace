@@ -1,10 +1,11 @@
-# negoptim-standards (Claude Code plugin) v1.4.1
+# negoptim-standards (Claude Code plugin) v1.5.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
 | Part | What it does |
 |---|---|
 | 7 skills | Guide Claude while it writes: `negoptim-apex`, `-data-access`, `-async`, `-integration`, `-lwc`, `-legacy-ui`, `-metadata`. Loaded automatically when a task matches. |
+| `scripts/context-hook.mjs` | Before each write, adds the matching negOptim rules for that file type (Apex, LWC, metadata, …) to Claude's context, so the rules apply to the language actually being written. Only in repositories with `.negoptim-standards.json`. |
 | `scripts/find-helpers.mjs` | Lists which negOptim helpers (`NegoptimHelper`, `NegoptimBatch`, `BatchFactory`, `c/appHelper`) exist in the project and the org, so Claude reuses them instead of guessing. |
 | `scripts/check-standards.mjs` | Scans Apex, triggers, LWC and metadata. Prints each finding with its decision id and the approved alternative. |
 | `scripts/ai-review.mjs` | Before a deployment, a separate read-only Claude session reviews the files changed since the last approved review against the skills, for judgment rules a script cannot check (parallel helpers, sums in Apex instead of aggregates, missing ApexDoc, …). Blocks on violations. |
