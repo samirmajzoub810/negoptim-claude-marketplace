@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// negOptim AI review: a separate, read-only Claude session reviews the files changed since the last
-// approved review against the whole negOptim standard (every decision, including those the script checks),
-// so variations the script's patterns miss are still caught.
-// The script's own findings are passed to the reviewer and filtered out of its result in code, so the same problem
-// is not reported twice. Baseline entries and approved exceptions are never reported.
+// negOptim AI review: a separate, read-only Claude session reviews the code changed in this session against the
+// whole negOptim standard, including ways of writing a rule that the pattern checker misses.
+// Scope: only the lines added or modified in this session (see scope.mjs). Existing code is never reported.
+// Problems the checker already reports, baseline entries and approved exceptions are not reported again.
 // Used by gate.mjs before deployments when .negoptim-standards.json has "aiReview": "required" (default).
 // Exit 0 = pass, 1 = violations, 3 = review could not run.
 import fs from 'node:fs';
@@ -12,63 +11,59 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { computeScope, inScope, changedRanges } from './scope.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skillsDir = path.resolve(here, '..', 'skills');
 const root = path.resolve(process.argv[2] || '.');
 const stateFile = path.join(root, '.negoptim', 'reviewed.json');
-const EXT = /\.(cls|trigger|js|html|page|component|cmp)$|\.(flow|field|object|labels|permissionset)-meta\.xml$/;
+const rel = (p) => path.relative(root, p).replace(/\\/g, '/');
 
 const project = path.join(root, 'sfdx-project.json');
 const dirs = fs.existsSync(project) ? JSON.parse(fs.readFileSync(project, 'utf8')).packageDirectories.map((p) => p.path) : ['force-app'];
-const files = [];
-const walk = (d) => {
-    if (!fs.existsSync(d)) return;
-    for (const f of fs.readdirSync(d)) {
-        const p = path.join(d, f);
-        if (fs.statSync(p).isDirectory()) { if (f !== 'staticresources' && !f.startsWith('.')) walk(p); } else if (EXT.test(f)) files.push(p);
-    }
-};
-dirs.forEach((d) => walk(path.join(root, d)));
-const hash = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-const reviewed = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
-const rel = (p) => path.relative(root, p).replace(/\\/g, '/');
-const changed = files.filter((p) => reviewed[rel(p)] !== hash(p));
-if (!changed.length) { console.log('negOptim AI review: no changed files since the last approved review.'); process.exit(0); }
-const changedSet = new Set(changed.map((p) => path.resolve(p)));
+const scope = computeScope(root, dirs);
+if (scope.mode === 'none') { console.log(`negOptim AI review could not run: ${scope.note}`); process.exit(3); }
+const targets = [...scope.files.keys()].filter((f) => fs.existsSync(f));
+if (!targets.length) { console.log('negOptim AI review: no code was changed in this session.'); process.exit(0); }
 
-// 1. the script's own findings for the changed files (baseline and approved exceptions already applied by the script)
-const scriptRun = spawnSync(process.execPath, [path.join(here, 'check-standards.mjs'), '--root', root, ...dirs.map((d) => path.join(root, d))],
-    { encoding: 'utf8', maxBuffer: 50e6 });
-const scriptFindings = [];
-for (const line of (scriptRun.stdout || '').split('\n')) {
+// skip files already approved for these exact changed lines
+const reviewed = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
+const signature = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).update(changedRanges(scope.files.get(f))).digest('hex');
+const pending = targets.filter((f) => reviewed[rel(f)] !== signature(f));
+if (!pending.length) { console.log('negOptim AI review: this session\'s changes were already approved.'); process.exit(0); }
+
+// the pattern checker's findings on the same lines: passed to the reviewer and removed from its result
+const checkerRun = spawnSync(process.execPath, [path.join(here, 'check-standards.mjs'), '--root', root, ...pending], { encoding: 'utf8', maxBuffer: 50e6 });
+const checkerFindings = [];
+for (const line of (checkerRun.stdout || '').split('\n')) {
     const m = /^(ERROR|WARN) \[([\w-]+)\] (.+?):(\d+) (.*)$/.exec(line.trim());
-    if (m && changedSet.has(path.resolve(m[3]))) scriptFindings.push({ level: m[1], id: m[2], file: path.resolve(m[3]), line: Number(m[4]), msg: m[5] });
+    if (m && inScope(scope.files, m[3], Number(m[4]))) checkerFindings.push({ level: m[1], id: m[2], file: path.resolve(m[3]), line: Number(m[4]), msg: m[5] });
 }
 
 const schema = {
     type: 'object', required: ['verdict', 'findings'],
     properties: {
         verdict: { type: 'string', enum: ['pass', 'fail'] },
-        findings: { type: 'array', items: { type: 'object', required: ['file', 'decisionId', 'problem', 'fix'],
+        findings: { type: 'array', items: { type: 'object', required: ['file', 'line', 'decisionId', 'problem', 'fix'],
             properties: { file: { type: 'string' }, line: { type: 'integer' }, decisionId: { type: 'string' }, problem: { type: 'string' }, fix: { type: 'string' } } } }
     }
 };
-const known = scriptFindings.map((f) => `- ${rel(f.file)}:${f.line} [${f.id}] ${f.msg}`);
+const known = checkerFindings.map((f) => `- ${rel(f.file)}:${f.line} [${f.id}] ${f.msg}`);
 const prompt = [
-    'You are the negOptim code reviewer. Review ONLY these changed files against the whole negOptim coding standard:',
-    ...changed.map((p) => `- ${p}`),
+    'You are the negOptim code reviewer. Review ONLY the code changed in this session, listed below. Everything else in these files is existing code: do not report it, even if it breaks the standard.',
+    ...pending.map((f) => `- ${f}: changed lines ${changedRanges(scope.files.get(f))}`),
+    'You may read the rest of each file for context, but report a finding only for a changed line (give that line number).',
     '',
     `The standard is in the SKILL.md files under ${skillsDir} (one folder per area). Read the skills that match each file's type before judging it.`,
     'Check every decision in those skills, including the ones a pattern checker also covers: look for different ways of writing the same problem, for example a query inside a helper method that a loop calls.',
     'Report a finding only for a clear violation of an approved decision or MUST rule that a reviewer could defend from the skill text, for example:',
     'a non-approved option, a parallel helper instead of NegoptimHelper/c/appHelper, a summed value computed in Apex instead of an aggregate query, a query+insert/update instead of upsert by external id,',
-    'a library imported as an ES module instead of loadScript, a misleading name, a missing ApexDoc on a public method, or an approved option used in a case its "use when" text excludes.',
-    'Do NOT report style preferences, choices between options that are all approved, or anything the skills do not decide. Do not report issues in unchanged files.',
+    'a library imported as an ES module instead of loadScript, a misleading name, a missing ApexDoc on a changed public method, or an approved option used in a case its "use when" text excludes.',
+    'Do NOT report style preferences, choices between options that are all approved, or anything the skills do not decide.',
     'Existing violations listed in .negoptim-baseline.json and approved exceptions in .negoptim-exceptions.json are accepted: do not report them. Read those files if you need them.',
     known.length
-        ? 'The pattern checker already reported these problems in the changed files. Do not repeat them:\n' + known.join('\n')
-        : 'The pattern checker reported no problems in the changed files.',
+        ? 'The pattern checker already reported these problems on the changed lines. Do not repeat them:\n' + known.join('\n')
+        : 'The pattern checker reported no problems on the changed lines.',
     'ApexDoc (apx-doc) applies to the class header and to public/global methods of top-level classes; methods of inner wrapper classes do not need it.',
     'verdict = "fail" if there is at least one finding, otherwise "pass". Use the decision id in brackets from the skill (e.g. apx-helper).'
 ].join('\n');
@@ -88,7 +83,7 @@ try {
     process.exit(3);
 }
 
-// 2. filter in code, not by trusting the prompt
+// filter in code, not by trusting the prompt
 const readJson = (name, fallback) => (fs.existsSync(path.join(root, name)) ? JSON.parse(fs.readFileSync(path.join(root, name), 'utf8')) : fallback);
 const baseline = new Set(readJson('.negoptim-baseline.json', []));
 const approved = readJson('.negoptim-exceptions.json', []).filter((e) => e.approvedBy && e.reason);
@@ -96,23 +91,24 @@ const lineText = (file, n) => { try { return fs.readFileSync(file, 'utf8').split
 const kept = [], suppressed = [];
 for (const f of review.findings || []) {
     const file = path.resolve(root, f.file);
-    const reason = scriptFindings.some((s) => s.file === file && s.id === f.decisionId) ? 'the pattern checker already reports this decision in this file'
-        : baseline.has(`${rel(file)}|${f.decisionId}|${lineText(file, f.line)}`) ? 'recorded in the baseline'
-            : approved.some((e) => e.id === f.decisionId && e.file === rel(file)) ? 'approved exception' : null;
+    const reason = !inScope(scope.files, file, f.line) ? 'not a line changed in this session'
+        : checkerFindings.some((s) => s.file === file && s.id === f.decisionId) ? 'the pattern checker already reports this decision in this file'
+            : baseline.has(`${rel(file)}|${f.decisionId}|${lineText(file, f.line)}`) ? 'recorded in the baseline'
+                : approved.some((e) => e.id === f.decisionId && e.file === rel(file)) ? 'approved exception' : null;
     (reason ? suppressed : kept).push(reason ? { ...f, suppressedBy: reason } : f);
 }
 const verdict = kept.length ? 'fail' : 'pass';
 
 const log = path.join(root, '.negoptim', 'findings.log');
 fs.mkdirSync(path.dirname(log), { recursive: true });
-fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', files: changed.map(rel), verdict,
-    findings: kept, suppressed, scriptFindings: scriptFindings.length }) + '\n');
+fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', scope: scope.mode, files: pending.map(rel), verdict,
+    findings: kept, suppressed, checkerFindings: checkerFindings.length }) + '\n');
 if (verdict === 'pass') {
-    for (const p of files) reviewed[rel(p)] = hash(p);
+    for (const f of targets) reviewed[rel(f)] = signature(f);
     fs.writeFileSync(stateFile, JSON.stringify(reviewed, null, 1));
-    console.log(`negOptim AI review passed (${changed.length} changed files; ${suppressed.length} duplicate or accepted items ignored).`);
+    console.log(`negOptim AI review passed (${pending.length} changed files; ${suppressed.length} findings ignored as duplicates, existing or out of scope).`);
     process.exit(0);
 }
-console.log(`negOptim AI review found ${kept.length} violation(s):`);
-for (const f of kept) console.log(`ERROR [${f.decisionId}] ${f.file}${f.line ? ':' + f.line : ''} ${f.problem} -> ${f.fix}`);
+console.log(`negOptim AI review found ${kept.length} violation(s) in this session's changes:`);
+for (const f of kept) console.log(`ERROR [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix}`);
 process.exit(1);

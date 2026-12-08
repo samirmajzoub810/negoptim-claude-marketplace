@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.3.2
+# negoptim-standards (Claude Code plugin) v1.4.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -9,6 +9,7 @@ The negOptim company coding standard for Salesforce: seven Claude Code skills, a
 | `scripts/check-standards.mjs` | Scans Apex, triggers, LWC and metadata. Prints each finding with its decision id and the approved alternative. |
 | `scripts/ai-review.mjs` | Before a deployment, a separate read-only Claude session reviews the files changed since the last approved review against the skills, for judgment rules a script cannot check (parallel helpers, sums in Apex instead of aggregates, missing ApexDoc, …). Blocks on violations. |
 | Gate (hooks) | In repositories that turned it on: runs the checker before every deploy command and before Claude finishes, and blocks on errors. Claude cannot edit the gate's files. |
+| `scripts/scope.mjs` | Decides what this session changed. At session start the gate records the project as it is (committed and uncommitted work, via git). Only lines added or modified after that are checked, and existing code is never reported. Requires a git repository. |
 | `templates/negoptim-standards.yml` | GitHub Actions check for pull requests, using the checker from the target branch. |
 
 ## 1. Install (each developer, once)
