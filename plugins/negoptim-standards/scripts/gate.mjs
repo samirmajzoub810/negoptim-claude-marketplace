@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// negOptim standards gate (Claude Code hooks). Active only in projects that contain .negoptim-standards.json.
+// negOptim standards gate (Claude Code hooks). On by default in every Salesforce DX project (sfdx-project.json);
+// .negoptim-standards.json changes the settings, and "enabled": false turns it off for that project (see project.mjs).
 // start: SessionStart, records what was already in the project, so only this session's changes are checked.
 // pre:   before a deploy command or an edit of the gate's own files. stop: before Claude finishes.
 // Existing code is never checked or reported: only lines added or modified in this session are in scope.
@@ -8,20 +9,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startSession, computeScope, inScope } from './scope.mjs';
+import { findRoot, readConfig, stateDir } from './project.mjs';
 
 const mode = process.argv[2];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const block = (msg) => { process.stderr.write(msg + '\n'); process.exit(2); };
 const FINDING = /^(ERROR|WARN) \[([\w-]+)\] (.+?):(\d+) (.*)$/;
-
-function findRoot(dir) {
-    // accept Git Bash style paths (/c/Users/...) as well as Windows and POSIX paths
-    if (process.platform === 'win32' && /^\/[a-zA-Z]\//.test(dir)) dir = `${dir[1]}:${dir.slice(2)}`;
-    for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-        if (fs.existsSync(path.join(d, '.negoptim-standards.json'))) return d;
-        if (path.dirname(d) === d) return null;
-    }
-}
 
 function packageDirs(root) {
     const project = path.join(root, 'sfdx-project.json');
@@ -44,8 +37,7 @@ function check(root) {
         if (m[1] === 'ERROR') errors++;
         kept.push(line.trim());
     }
-    const log = path.join(root, '.negoptim', 'findings.log');
-    fs.mkdirSync(path.dirname(log), { recursive: true });
+    const log = path.join(stateDir(root), 'findings.log');
     fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'checker', scope: scope.mode, errors, findings: kept }) + '\n');
     return { status: errors ? 1 : 0, text: kept.join('\n'), scope };
 }
@@ -80,6 +72,20 @@ try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
     const cmd = (input.tool_input || {}).command || '';
     const orgWrite = mode === 'pre' && ['Bash', 'PowerShell'].includes(input.tool_name) && ORG_WRITE.test(cmd);
+    const t = input.tool_input || {};
+    if (mode === 'pre') {
+        // The gate's own files and state are protected everywhere, also where the gate is off, so Claude can neither
+        // turn the gate on or off nor change its settings, baseline or exceptions. Only a person changes them.
+        const protectedFile = /\.negoptim-(standards|exceptions|baseline)\.json|[\\/]\.negoptim[\\/]/;
+        if (['Edit', 'Write', 'NotebookEdit'].includes(input.tool_name) && protectedFile.test(t.file_path || '')) {
+            block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. Write a request to negoptim-exception-requests.md instead.');
+        }
+        // reading the gate's files is fine; changing them, or running the gate's own scripts, is not
+        const gateFiles = /\.negoptim(-(standards|exceptions|baseline)\.json|[\\/]|(?=[\s"';|&)]|$))/;
+        const writes = /(>|\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|writeFile|unlink)/i;
+        if ((gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
+        if (/\b(gate|scope|ai-review)\.mjs\b/.test(cmd)) block('negOptim gate: only Claude Code runs the gate scripts. Run check-standards.mjs to check your code.');
+    }
     const root = findRoot(input.cwd || process.cwd());
     if (!root) { if (orgWrite) askApproval(cmd, input.permission_mode); process.exit(0); }
     if (mode === 'start') { startSession(root); process.exit(0); }
@@ -99,24 +105,13 @@ try {
         process.exit(0);
     }
     if (mode === 'pre') {
-        const t = input.tool_input || {};
-        // the gate's own files and state: the Tech Lead's json files and the .negoptim/ folder (baseline, reviews, logs)
-        const protectedFile = /\.negoptim-(standards|exceptions|baseline)\.json|[\\/]\.negoptim[\\/]/;
-        if (['Edit', 'Write', 'NotebookEdit'].includes(input.tool_name)) {
-            if (protectedFile.test(t.file_path || '')) block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. Write a request to negoptim-exception-requests.md instead.');
-            process.exit(0);
-        }
-        // reading the gate's files is fine; changing them, or running the gate's own scripts, is not
-        const gateFiles = /\.negoptim(-(standards|exceptions|baseline)\.json|[\\/]|(?=[\s"';|&)]|$))/;
-        const writes = /(>|\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|writeFile|unlink)/i;
-        if ((gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
-        if (/\b(gate|scope|ai-review)\.mjs\b/.test(cmd)) block('negOptim gate: only Claude Code runs the gate scripts. Run check-standards.mjs to check your code.');
+        if (['Edit', 'Write', 'NotebookEdit'].includes(input.tool_name)) process.exit(0);
         const isDeploy = /\b(sf|sfdx)(\.cmd)?\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report)\b)/.test(cmd) || /\bdeploy\.(mjs|js|sh|ps1)\b/.test(cmd) || /force:(source|mdapi):deploy/.test(cmd);
         if (!isDeploy) { if (orgWrite) askApproval(cmd, input.permission_mode); process.exit(0); }
         const r = check(root);
         if (r.status === 3) block(`negOptim gate could not check this session's changes, so the deployment is blocked.\n${r.text}`);
         if (r.status === 1) block(`negOptim gate BLOCKED this deployment. Only code changed in this session is checked.\n${r.text}\n${HELP}`);
-        const cfg = JSON.parse(fs.readFileSync(path.join(root, '.negoptim-standards.json'), 'utf8') || '{}');
+        const cfg = readConfig(root);
         const ai = cfg.aiReview || 'required';
         if (ai !== 'off') {
             const a = spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6 });

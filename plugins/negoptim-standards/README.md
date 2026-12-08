@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.9.0
+# negoptim-standards (Claude Code plugin) v1.10.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -6,12 +6,12 @@ The negOptim company coding standard for Salesforce: seven Claude Code skills, a
 |---|---|
 | 7 skills | Guide Claude while it writes: `negoptim-apex`, `-data-access`, `-async`, `-integration`, `-lwc`, `-legacy-ui`, `-metadata`. Loaded automatically when a task matches. |
 | Org approval (in `gate.mjs`) | Any command that changes an org (deploy, data create/update/delete, anonymous Apex, org or package changes, user changes) asks the developer for approval before it runs, after the checks pass. Works in every project, even without the gate. Read-only commands (query, retrieve, org list, test runs, deploy report or preview) are not affected. In modes that would not show a prompt (bypassPermissions, auto, dontAsk) the command is refused instead, and the developer runs it. |
-| `scripts/context-hook.mjs` | Before a write, adds the matching negOptim rules for that file type (Apex, LWC, metadata, …) to Claude's context, once per skill per session (again after compaction), so the rules apply to the language actually being written. Only in repositories with `.negoptim-standards.json`. |
+| `scripts/context-hook.mjs` | Before a write, adds the matching negOptim rules for that file type (Apex, LWC, metadata, …) to Claude's context, once per skill per session (again after compaction), so the rules apply to the language actually being written. In every Salesforce DX project where the gate is on. |
 | `scripts/find-helpers.mjs` | Lists which negOptim helpers (`NegoptimHelper`, `NegoptimBatch`, `BatchFactory`, `c/appHelper`) exist in the project and the org, so Claude reuses them instead of guessing. |
 | `scripts/check-standards.mjs` | Scans Apex, triggers, LWC and metadata. Prints each finding with its decision id and the approved alternative. |
 | `scripts/ai-review.mjs` | Before a deployment, a separate read-only Claude session reviews the files changed since the last approved review against the skills, for judgment rules a script cannot check (parallel helpers, sums in Apex instead of aggregates, missing ApexDoc, …). Blocks on violations. |
-| Gate (hooks) | In repositories that turned it on: runs the checker before every deploy command and before Claude finishes, and blocks on errors. Claude cannot edit the gate's files or state, run the gate's scripts, or reset the baseline. |
-| `scripts/scope.mjs` | Decides what changed. At session start (and after `/clear`) the gate records the project as it is (committed and uncommitted work, via git). Only lines added or modified after that are checked, and existing code is never reported. Requires a git repository. |
+| Gate (hooks) | **On by default** in every Salesforce DX project (a folder with `sfdx-project.json`), with every rule enforced and the AI review required. `"enabled": false` in `.negoptim-standards.json` turns it off for a project. Runs the checker before every deploy command and before Claude finishes, and blocks on errors. Claude cannot edit the gate's files or state, run the gate's scripts, or reset the baseline. |
+| `scripts/scope.mjs` | Decides what changed. At session start (and after `/clear`) the gate records the project as it is (committed and uncommitted work, via git). Only lines added or modified after that are checked, and existing code is never reported. Without git, whole files modified during the session are checked. |
 | New baseline after a deployment | When a real deployment succeeds (the developer approved it), the deployed code becomes the new baseline. The next ticket can continue in the same session and only its new changes are checked. Dry runs, validations, reports, failures, failing tests and interrupted commands never reset it. The result is read from the command output; if Claude trims the output so the result is not visible, nothing is reset. |
 | `templates/negoptim-standards.yml` | GitHub Actions check for pull requests, using the checker from the target branch. |
 
@@ -20,15 +20,16 @@ The negOptim company coding standard for Salesforce: seven Claude Code skills, a
 claude plugin marketplace add <git URL or path of the negoptim marketplace>
 claude plugin install negoptim-standards@negoptim
 ```
-Restart Claude Code and check `/skills` (seven `negoptim-*` skills) and `/hooks`. Works in every project. The gate does nothing in repositories that have not turned it on.
+Restart Claude Code and check `/skills` (seven `negoptim-*` skills) and `/hooks`. From then on the gate is on in every Salesforce DX project you open; nothing else to set up. Its local state goes in `.negoptim/`, which ignores itself in git.
 Update: `claude plugin marketplace update negoptim`. Requires Node.js 18+.
 
-## 2. Turn the gate on in a repository (a person does this once)
+## 2. Set up a repository for the Tech Lead's settings and CI (a person does this once)
+The gate already works without this step. Do it in the shared repositories, so the Tech Lead can manage the settings and pull requests are checked:
 ```bash
 node ~/.claude/plugins/<…>/negoptim-standards/scripts/init-project.mjs .
 ```
 `claude plugin details negoptim-standards` shows the install path. This creates:
-- `.negoptim-standards.json`, which turns the gate on;
+- `.negoptim-standards.json`, the Tech Lead's settings (`rules`, `aiReview`, `enabled`);
 - `.negoptim-baseline.json`, which records today's existing violations so legacy code does not block work. New code, and new copies of old violations, still fail;
 - `.negoptim-exceptions.json`, the approved exceptions;
 - `standards/check-standards.mjs` and `.github/workflows/negoptim-standards.yml`, for CI.

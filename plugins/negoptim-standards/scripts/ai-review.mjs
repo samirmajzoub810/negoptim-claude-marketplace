@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { computeScope, inScope, changedRanges } from './scope.mjs';
+import { stateDir } from './project.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skillsDir = path.resolve(here, '..', 'skills');
@@ -106,8 +107,7 @@ for (const f of review.findings || []) {
 const verdict = kept.length ? 'fail' : 'pass';
 for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix} (rule set to "warn": does not block)`);
 
-const log = path.join(root, '.negoptim', 'findings.log');
-fs.mkdirSync(path.dirname(log), { recursive: true });
+const log = path.join(stateDir(root), 'findings.log');
 fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', scope: scope.mode, files: pending.map(rel), verdict,
     findings: kept, advisory, suppressed, checkerFindings: checkerFindings.length }) + '\n');
 if (verdict === 'pass') {
