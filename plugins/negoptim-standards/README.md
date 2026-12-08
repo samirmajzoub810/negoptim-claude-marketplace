@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.3.1
+# negoptim-standards (Claude Code plugin) v1.3.2
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -39,7 +39,7 @@ Claude must not use an unapproved construct silently. It writes the case to `neg
 Entries without `approvedBy` and `reason` are ignored. If the decision should change for everyone, update the standard and rebuild the plugin instead.
 
 ## 4. AI review
-Set in `.negoptim-standards.json`: `"aiReview": "required"` (default: blocks if the review finds violations or cannot run), `"advisory"` (blocks on violations, allows if the review cannot run), or `"off"`. Only files changed since the last approved review are reviewed (state in `.negoptim/reviewed.json`). Each review is a `claude -p` call with the Sonnet model, read-only tools and a $3 cap; it typically takes 20–90 seconds.
+Set in `.negoptim-standards.json`: `"aiReview": "required"` (default: blocks if the review finds violations or cannot run), `"advisory"` (blocks on violations, allows if the review cannot run), or `"off"`. Only files changed since the last approved review are reviewed (state in `.negoptim/reviewed.json`). The review covers the whole standard, including different ways of writing a rule the pattern checker also covers (for example a query inside a helper that a loop calls). Problems the checker already reports, baseline entries and approved exceptions are not reported again. Each review is a `claude -p` call with the Sonnet model, read-only tools and a $3 cap; it typically takes 20–90 seconds.
 
 ## 5. Findings log
 Each gate run appends to `.negoptim/findings.log` (JSON lines: time, file, line, decision id, message). CI uploads it as an artifact.
