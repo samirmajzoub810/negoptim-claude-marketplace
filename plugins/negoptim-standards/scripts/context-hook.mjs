@@ -72,7 +72,8 @@ try {
     let total = 0;
     for (const { skill, full } of picks) {
         const text = readSkill(skill);
-        const body = full ? text : mustRules(text);
+        // the language rules only: the generic company rules block (same in every skill) is left out to stay under the cap
+        const body = (full ? text : mustRules(text)).replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n');
         const block = `### ${skill}${full ? '' : ' (MUST rules)'}\n${body.trim()}\n`;
         if (total + block.length > CAP) break; // never cut a skill in the middle
         parts.push(block);

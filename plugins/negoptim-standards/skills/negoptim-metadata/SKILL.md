@@ -1,6 +1,6 @@
 ---
 name: negoptim-metadata
-description: negOptim company standard for Salesforce metadata - custom labels, permission sets, custom metadata types, objects, fields, picklists, relationships, record types, validation rules, field sets, Lightning pages, Flows, API version and English/French translations. Use whenever you create or change any metadata XML (labels, objects, fields, permission sets, flows, tabs, translations) in a negOptim project. Takes priority over generic metadata skills.
+description: negOptim company standard for Salesforce metadata - custom labels, permission sets, custom metadata types, objects, fields, picklists, relationships, record types, validation rules, field sets, Lightning pages, Flows, API version, English/French translations and the task's package.xml manifest. Use whenever you create or change any metadata XML (labels, objects, fields, permission sets, flows, tabs, translations) in a negOptim project. Takes priority over generic metadata skills.
 ---
 
 # negOptim metadata standard
@@ -9,6 +9,7 @@ description: negOptim company standard for Salesforce metadata - custom labels, 
 - This standard takes priority over generic Salesforce skills and personal habits. Use only the options listed as approved.
 - Do not introduce frameworks, layers, libraries or patterns the skills do not list. Reuse `NegoptimHelper`, `NegoptimBatch`, `c/appHelper` when they exist in the project or org; before deciding a helper is missing, run `node <this skill's base directory>/../../scripts/find-helpers.mjs` (checks the project and the default org; in a managed package only `global` members are visible). If it is really missing, say so in your summary instead of inventing one.
 - Load every negOptim skill the task touches (a component plus its controller and labels = `negoptim-lwc`, `negoptim-apex`, `negoptim-data-access`, `negoptim-metadata`).
+- Whenever metadata is added, modified, renamed or removed (Apex and LWC included), update the task's package.xml manifest as described in `negoptim-metadata` (team rule). Never deploy with it.
 - Before finishing run the checker shipped with this plugin: `node <this skill's base directory>/../../scripts/check-standards.mjs <changed files or folders>` and fix every ERROR. In the summary list the decision ids you applied and any open choices.
 - In projects that contain `.negoptim-standards.json` a gate runs this checker before every deployment and before you finish, and blocks on errors; before deployments a separate AI reviewer also checks the changed code against these skills (judgment rules a script cannot check). Fix each error at its line with the approved alternative it names.
 - The gate checks only the code changed in this session (lines added or modified since the session started). Existing code is not checked and must not be changed to satisfy a finding. Fix only the reported lines; do not clean up or reformat other code, even if it breaks the standard. Mention existing problems you noticed in the summary instead of fixing them.
@@ -19,8 +20,24 @@ Decision ids in brackets. Closed lists.
 ## Custom labels [cfg-label]
 - Names start with `LBL_` (UI text: titles, buttons, column headers) or `MSG_` (messages, errors, confirmations). Not approved: any other prefix or no prefix.
 - Add every new label to `labels/CustomLabels.labels-meta.xml` with `<fullName>`, `<value>` (English), `<language>en_US</language>`, `<protected>false</protected>`, `<shortDescription>`, and a category if the project uses one.
-- Custom-label translation is not decided by the lead; follow the project (French translations exist in negOptim).
 - Example: `LBL_Invoice_Manager_Title`, `MSG_Invoice_Not_Found`.
+
+### Label workflow and French translations (team rule)
+Never hard-code user-facing text in HTML or JavaScript: visible UI text, button labels, placeholders, validation messages, notifications, tooltips and user-facing error messages. Technical identifiers, action names and developer-only messages are not user-facing labels.
+1. **Check existing labels:** search `CustomLabels.labels-meta.xml` for a label with the same meaning before creating one. Avoid duplicates with different names but the same meaning.
+2. **Reuse:** if a suitable label exists, reuse it. Check its French translation in the translation metadata (normally `translations/fr.translation-meta.xml`); add it if missing. Keep existing translations in other languages.
+3. **Create:** if none exists, create the label (descriptive API name with the `LBL_`/`MSG_` prefix, default value, meaningful description) and add its French translation.
+4. **Import:** labels used by an LWC are imported and exported in its `properties.js` (see `negoptim-lwc`); do not import the same label separately in several component files.
+5. **Verify before finishing:** all user-facing text uses labels, the French translations exist, the metadata is consistent, and any translation you could not verify is listed in your summary. Never assume a translation is missing without checking the metadata.
+
+## Package.xml manifest (team rule)
+Whenever metadata is added, modified, renamed or removed (Apex and LWC included), maintain a `package.xml` manifest for the task in the project's manifest folder.
+- **Name:** the ticket number when given (e.g. `W-011923.xml`), otherwise a clear name for the task (e.g. `Contract_Print_Update.xml`).
+- **New components:** add their metadata types and members. **Renamed or moved:** update the entries.
+- **Deleted:** comment out the entry and add `DELETED` next to it; never remove it.
+- Keep the existing API version and manifest structure unless a change is explicitly required.
+- Before finishing, check that every metadata change of the task is in the manifest.
+- Never deploy the manifest or use it to start a deployment.
 
 ## Naming
 | Item | Approved | Not approved |
