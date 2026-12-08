@@ -6,12 +6,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the merge base with the target branch is needed to find the pull request's changed lines
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      # Runs the checker from the target branch, so a pull request cannot weaken its own check.
-      - run: git fetch origin ${{ github.base_ref }} --depth=1 && git show origin/${{ github.base_ref }}:standards/check-standards.mjs > /tmp/check-standards.mjs
-      - run: node /tmp/check-standards.mjs --root . --log negoptim-findings.log __DIRS__
+      # The checker and the per-rule switches come from the target branch, so a pull request cannot weaken its own check.
+      - name: Get the checker and settings from the target branch
+        run: |
+          git show "origin/${{ github.base_ref }}:standards/check-standards.mjs" > "$RUNNER_TEMP/check-standards.mjs"
+          git show "origin/${{ github.base_ref }}:.negoptim-standards.json" > "$RUNNER_TEMP/negoptim-standards.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/negoptim-standards.json"
+      # Only lines this pull request adds or modifies are checked; existing code is not reported.
+      - name: Check the pull request's changes
+        run: node "$RUNNER_TEMP/check-standards.mjs" --root . --diff "origin/${{ github.base_ref }}" --config "$RUNNER_TEMP/negoptim-standards.json" --log negoptim-findings.log __DIRS__
       - if: always()
         uses: actions/upload-artifact@v4
         with:

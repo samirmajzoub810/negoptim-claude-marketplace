@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 /**
  * negOptim standards checker (decision snapshot 2026-12-07).
- * Usage: node standards/check-standards.mjs <file or folder> [...]
+ * Usage: node standards/check-standards.mjs [--root dir] [--config file] [--diff base-ref] [--log file] <file or folder> [...]
  * Prints ERROR / WARN lines with the decision id and the approved alternative. Exit code 1 when an ERROR is found.
+ * --diff origin/main: report only lines added or modified since the merge base with that ref (pull request checks).
+ * Per-rule switches: "rules": { "<decision id>": "off" | "warn" | "error" } in .negoptim-standards.json (or --config).
  * Lexical checks only: they find common violations fast; they do not prove compliance.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const findings = [];
 const add = (level, id, file, line, msg) => findings.push({ level, id, file, line, msg });
@@ -255,19 +259,70 @@ function checkXml(file, raw) {
     }
 }
 
+// Lines added or modified since the merge base of <ref> and HEAD (pull request scope).
+// Returns Map(absolute path -> Set of line numbers | 'all' for new files). Renamed files without edits have no lines.
+function diffScope(root, ref) {
+    const r = spawnSync('git', ['diff', '-U0', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', '--relative', '--src-prefix=a/', '--dst-prefix=b/', `${ref}...HEAD`],
+        { cwd: root, encoding: 'utf8', maxBuffer: 500e6 });
+    if (r.status !== 0) { console.error(`--diff ${ref}: git diff failed, so the changed lines are unknown. ${(r.stderr || r.error?.message || '').trim()}`); process.exit(2); }
+    const out = new Map();
+    let current = null, isNew = false;
+    for (const line of r.stdout.split('\n')) {
+        if (line.startsWith('diff --git ')) { current = null; isNew = false; }
+        else if (line === '--- /dev/null') isNew = true;
+        else if (line.startsWith('+++ ')) {
+            current = line === '+++ /dev/null' ? null : path.resolve(root, line.slice(6));
+            if (current) out.set(current, isNew ? 'all' : new Set());
+        } else {
+            const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+            if (m && current && out.get(current) !== 'all') {
+                const start = Number(m[1]), count = m[2] === undefined ? 1 : Number(m[2]);
+                for (let i = 0; i < count; i++) out.get(current).add(start + i);
+            }
+        }
+    }
+    return out;
+}
+
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); if (i < 0) return null; return argv.splice(i, 2)[1]; };
 const flag = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
 const root = path.resolve(opt('--root') || '.');
 const logFile = opt('--log');
+const configFile = opt('--config');
+const diffRef = opt('--diff');
 const writeBaseline = flag('--update-baseline');
 const inputs = argv;
 if (!inputs.length) {
-    console.log('usage: node check-standards.mjs [--root dir] [--log file] [--update-baseline] <file or folder> [...]');
+    console.log('usage: node check-standards.mjs [--root dir] [--log file] [--config file] [--diff base-ref] [--update-baseline] <file or folder> [...]');
     process.exit(2);
 }
+if (diffRef && writeBaseline) { console.log('--diff and --update-baseline cannot be combined'); process.exit(2); }
+
+// Per-rule switches set by the Tech Lead in .negoptim-standards.json: "rules": { "<decision id>": "off" | "warn" | "error" }.
+// off = not reported; warn = reported, never blocks; error = blocks (also turns a WARN rule into an ERROR).
+// An invalid file or value stops the check (fail closed). In CI, --config passes the target branch's copy.
+const config = (() => {
+    const p = configFile ? path.resolve(configFile) : path.join(root, '.negoptim-standards.json');
+    if (!fs.existsSync(p)) return {};
+    try { return JSON.parse(fs.readFileSync(p, 'utf8') || '{}'); } catch (e) { console.log(`${p} is not valid JSON, so the check cannot run: ${e.message}`); process.exit(2); }
+})();
+const ruleSwitches = config.rules || {};
+if (typeof ruleSwitches !== 'object' || Array.isArray(ruleSwitches)) { console.log('"rules" in .negoptim-standards.json must be an object: { "<decision id>": "off" | "warn" | "error" }'); process.exit(2); }
+for (const [id, v] of Object.entries(ruleSwitches)) {
+    if (!['off', 'warn', 'error'].includes(v)) { console.log(`"rules": "${id}": "${v}" is not valid: use "off", "warn" or "error"`); process.exit(2); }
+}
+const knownIds = new Set(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/'[a-z]{2,4}-[a-z0-9]+'/g).map((s) => s.slice(1, -1)));
+const unknownSwitches = Object.keys(ruleSwitches).filter((id) => !knownIds.has(id));
+
+const changed = diffRef ? diffScope(root, diffRef) : null;
 const files = [];
-for (const p of inputs) { if (fs.existsSync(p)) walk(p, files); else add('ERROR', 'input', p, 0, 'path not found'); }
+for (const p of inputs) { if (fs.existsSync(p)) walk(p, files); else if (!diffRef) add('ERROR', 'input', p, 0, 'path not found'); }
+if (changed) {
+    const keep = files.filter((f) => changed.has(path.resolve(f)));
+    files.length = 0;
+    files.push(...keep);
+}
 const bundles = new Set();
 for (const f of files) {
     const raw = fs.readFileSync(f, 'utf8');
@@ -294,12 +349,29 @@ if (writeBaseline) {
     console.log(`baseline written: ${keys.length} existing findings will not block`);
     process.exit(0);
 }
+// --diff: only findings on lines changed since the merge base. A file-level finding (line 1) counts when line 1 changed
+// or the file is new; a component-level finding (a folder) counts when a file in it is new.
+const inDiff = (f) => {
+    const abs = path.resolve(f.file);
+    const v = changed.get(abs);
+    if (v) return v === 'all' || v.has(f.line);
+    return [...changed].some(([p, lines]) => lines === 'all' && p.startsWith(abs + path.sep));
+};
+let switchedOff = 0, outOfDiff = 0;
+const scoped = findings.filter((f) => {
+    if (changed && !inDiff(f)) { outOfDiff++; return false; }
+    const s = ruleSwitches[f.id];
+    if (s === 'off') { switchedOff++; return false; }
+    if (s === 'warn') f.level = 'WARN';
+    if (s === 'error') f.level = 'ERROR';
+    return true;
+});
 // each baseline entry hides one occurrence, so a new copy of an old violation still fails
 const known = new Map();
 for (const k of readJson('.negoptim-baseline.json', [])) known.set(k, (known.get(k) || 0) + 1);
 const exceptions = readJson('.negoptim-exceptions.json', []);
 let baselined = 0, excepted = 0;
-const active = findings.filter((f) => {
+const active = scoped.filter((f) => {
     const k = key(f);
     if (known.get(k) > 0) { known.set(k, known.get(k) - 1); baselined++; return false; }
     if (exceptions.some((e) => e.approvedBy && e.reason && e.id === f.id && e.file === rel(f.file))) { excepted++; return false; }
@@ -307,10 +379,13 @@ const active = findings.filter((f) => {
 });
 const errors = active.filter((f) => f.level === 'ERROR');
 for (const f of active) console.log(`${f.level} [${f.id}] ${f.file}:${f.line} ${f.msg}`);
-console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length} warnings, ${baselined} in baseline, ${excepted} approved exceptions`);
+for (const id of unknownSwitches) console.log(`NOTE "rules" in .negoptim-standards.json names "${id}", which this checker does not have: check the spelling`);
+const extra = [switchedOff && `${switchedOff} switched off`, changed && `${outOfDiff} outside the changed lines`].filter(Boolean).map((s) => `, ${s}`).join('');
+console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length} warnings, ${baselined} in baseline, ${excepted} approved exceptions${extra}`);
 if (logFile) {
     fs.mkdirSync(path.dirname(path.resolve(logFile)), { recursive: true });
-    fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), files: files.length, errors: errors.length, baselined, excepted,
+    fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), files: files.length, errors: errors.length, baselined, excepted, switchedOff,
+        diff: diffRef || undefined, outOfDiff: changed ? outOfDiff : undefined,
         findings: active.map((f) => ({ ...f, file: rel(f.file) })) }) + '\n');
 }
 process.exit(errors.length ? 1 : 0);
