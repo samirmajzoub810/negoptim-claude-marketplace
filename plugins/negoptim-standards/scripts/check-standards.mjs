@@ -4,6 +4,7 @@
  * Usage: node standards/check-standards.mjs [--root dir] [--config file] [--diff base-ref] [--log file] <file or folder> [...]
  * Prints ERROR / WARN lines with the decision id and the approved alternative. Exit code 1 when an ERROR is found.
  * --diff origin/main: report only lines added or modified since the merge base with that ref (pull request checks).
+ * --changed: report only the lines the gate checks (changed since the gate's baseline, or since HEAD).
  * Per-rule switches: "rules": { "<decision id>": "off" | "warn" | "error" } in .negoptim-standards.json (or --config).
  * Lexical checks only: they find common violations fast; they do not prove compliance.
  */
@@ -261,10 +262,10 @@ function checkXml(file, raw) {
 
 // Lines added or modified since the merge base of <ref> and HEAD (pull request scope).
 // Returns Map(absolute path -> Set of line numbers | 'all' for new files). Renamed files without edits have no lines.
-function diffScope(root, ref) {
-    const r = spawnSync('git', ['diff', '-U0', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', '--relative', '--src-prefix=a/', '--dst-prefix=b/', `${ref}...HEAD`],
+function diffScope(root, ref, against = `${ref}...HEAD`) {
+    const r = spawnSync('git', ['diff', '-U0', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', '--relative', '--src-prefix=a/', '--dst-prefix=b/', against],
         { cwd: root, encoding: 'utf8', maxBuffer: 500e6 });
-    if (r.status !== 0) { console.error(`--diff ${ref}: git diff failed, so the changed lines are unknown. ${(r.stderr || r.error?.message || '').trim()}`); process.exit(2); }
+    if (r.status !== 0) { console.error(`${ref}: git diff failed, so the changed lines are unknown. ${(r.stderr || r.error?.message || '').trim()}`); process.exit(2); }
     const out = new Map();
     let current = null, isNew = false;
     for (const line of r.stdout.split('\n')) {
@@ -284,6 +285,29 @@ function diffScope(root, ref) {
     return out;
 }
 
+// --changed: the lines the gate checks, i.e. changed since the gate's baseline. Next to scope.mjs (inside the plugin) the
+// gate's own logic is used. Alone (the copy in a repository) it falls back to git: working tree against the recorded
+// baseline or HEAD, plus untracked files that were not there when the baseline was recorded.
+async function changedScope(root) {
+    const dirs = fs.existsSync(path.join(root, 'sfdx-project.json'))
+        ? JSON.parse(fs.readFileSync(path.join(root, 'sfdx-project.json'), 'utf8')).packageDirectories.map((p) => p.path) : ['force-app'];
+    const scopeModule = await import(new URL('./scope.mjs', import.meta.url)).catch(() => null);
+    if (scopeModule) {
+        const s = scopeModule.computeScope(root, dirs);
+        if (s.mode === 'none') { console.log(`--changed: ${s.note}`); process.exit(2); }
+        return s.files;
+    }
+    const sessionPath = path.join(root, '.negoptim', 'session.json');
+    const session = fs.existsSync(sessionPath) ? JSON.parse(fs.readFileSync(sessionPath, 'utf8')) : {};
+    const head = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+    const base = session.baseline || head || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+    const out = diffScope(root, '--changed', base);
+    const before = new Set(session.untracked || []);
+    const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 200e6 }).stdout;
+    for (const rel of untracked.split('\n').filter(Boolean)) if (!before.has(rel)) out.set(path.resolve(root, rel), 'all');
+    return out;
+}
+
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); if (i < 0) return null; return argv.splice(i, 2)[1]; };
 const flag = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
@@ -291,13 +315,15 @@ const root = path.resolve(opt('--root') || '.');
 const logFile = opt('--log');
 const configFile = opt('--config');
 const diffRef = opt('--diff');
+const changedOnly = flag('--changed');
 const writeBaseline = flag('--update-baseline');
 const inputs = argv;
 if (!inputs.length) {
-    console.log('usage: node check-standards.mjs [--root dir] [--log file] [--config file] [--diff base-ref] [--update-baseline] <file or folder> [...]');
+    console.log('usage: node check-standards.mjs [--root dir] [--log file] [--config file] [--diff base-ref | --changed] [--update-baseline] <file or folder> [...]');
     process.exit(2);
 }
-if (diffRef && writeBaseline) { console.log('--diff and --update-baseline cannot be combined'); process.exit(2); }
+if ((diffRef || changedOnly) && writeBaseline) { console.log('--diff / --changed and --update-baseline cannot be combined'); process.exit(2); }
+if (diffRef && changedOnly) { console.log('use either --diff or --changed'); process.exit(2); }
 
 // Per-rule switches set by the Tech Lead in .negoptim-standards.json: "rules": { "<decision id>": "off" | "warn" | "error" }.
 // off = not reported; warn = reported, never blocks; error = blocks (also turns a WARN rule into an ERROR).
@@ -315,9 +341,9 @@ for (const [id, v] of Object.entries(ruleSwitches)) {
 const knownIds = new Set(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/'[a-z]{2,4}-[a-z0-9]+'/g).map((s) => s.slice(1, -1)));
 const unknownSwitches = Object.keys(ruleSwitches).filter((id) => !knownIds.has(id));
 
-const changed = diffRef ? diffScope(root, diffRef) : null;
+const changed = diffRef ? diffScope(root, diffRef) : changedOnly ? await changedScope(root) : null;
 const files = [];
-for (const p of inputs) { if (fs.existsSync(p)) walk(p, files); else if (!diffRef) add('ERROR', 'input', p, 0, 'path not found'); }
+for (const p of inputs) { if (fs.existsSync(p)) walk(p, files); else if (!changed) add('ERROR', 'input', p, 0, 'path not found'); }
 if (changed) {
     const keep = files.filter((f) => changed.has(path.resolve(f)));
     files.length = 0;
@@ -385,7 +411,7 @@ console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.
 if (logFile) {
     fs.mkdirSync(path.dirname(path.resolve(logFile)), { recursive: true });
     fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), files: files.length, errors: errors.length, baselined, excepted, switchedOff,
-        diff: diffRef || undefined, outOfDiff: changed ? outOfDiff : undefined,
+        diff: diffRef || (changedOnly ? 'changed' : undefined), outOfDiff: changed ? outOfDiff : undefined,
         findings: active.map((f) => ({ ...f, file: rel(f.file) })) }) + '\n');
 }
 process.exit(errors.length ? 1 : 0);
