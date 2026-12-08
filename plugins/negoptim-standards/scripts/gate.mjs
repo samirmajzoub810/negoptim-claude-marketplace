@@ -58,6 +58,9 @@ const HELP = 'Fix each ERROR at its line, using the approved alternative it name
 // even when every check passes and even in repositories without the gate. Read-only commands (query, retrieve, describe,
 // test runs, org login) are not listed.
 const ORG_WRITE = /\b(sf|sfdx)(\.cmd)?\s+(project\s+deploy(?!\s+(preview|report)\b)|deploy\b|metadata\s+(deploy|create|update|delete)|data\s+(create|update|upsert|delete|import)|apex\s+run\b(?!\s+test\b)|org\s+(create|delete|assign)|package\s+(install|uninstall)|user\s+(create|update)|config\s+set)|force:(source:deploy|source:push|mdapi:deploy|data:|apex:execute)|\bdeploy\.(mjs|js|sh|ps1)\b/i;
+// A deployment that really changes the org (not a dry run, validation, report or preview).
+const isRealDeploy = (cmd) => (/\b(sf|sfdx)(\.cmd)?\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report|validate)\b)/.test(cmd) || /\bdeploy\.(mjs|js|sh|ps1)\b/.test(cmd)
+    || /force:(source|mdapi):deploy/.test(cmd)) && !/--dry-run|--check-only|-c\b|\bvalidate\b/.test(cmd);
 // Modes in which Claude Code shows the developer an approval prompt. In other modes (bypassPermissions, auto, dontAsk)
 // an "ask" may not reach the developer, so the command is refused instead and the developer runs it.
 const PROMPTING_MODES = new Set(['default', 'acceptEdits', 'plan']);
@@ -80,16 +83,34 @@ try {
     const root = findRoot(input.cwd || process.cwd());
     if (!root) { if (orgWrite) askApproval(cmd, input.permission_mode); process.exit(0); }
     if (mode === 'start') { startSession(root); process.exit(0); }
+    if (mode === 'post') {
+        // After a successful real deployment (which the developer approved), the deployed code becomes the new baseline:
+        // from now on only changes made after this deployment are checked. Dry runs, validations, reports, failures,
+        // failing tests and interrupted commands never reset it. Claude Code gives hooks no exit code, so the output is read.
+        if (!['Bash', 'PowerShell'].includes(input.tool_name) || !isRealDeploy(cmd)) process.exit(0);
+        const res = input.tool_response || {};
+        const out = `${res.stdout || ''}\n${res.stderr || ''}`.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+        const succeeded = /Status:\s*Succeeded|Deployed Source|"success":\s*true/.test(out);
+        const notReal = /Dry-run|"checkOnly":\s*true|Status:\s*Failed|Component Failures|Failing:\s*[1-9]|"success":\s*false/i.test(out);
+        if (res.interrupted || !succeeded || notReal) process.exit(0);
+        startSession(root);
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
+            additionalContext: 'negOptim: the deployment succeeded, so a new baseline was recorded. From now on only changes made after this deployment are checked.' } }));
+        process.exit(0);
+    }
     if (mode === 'pre') {
         const t = input.tool_input || {};
-        const protectedFile = /\.negoptim-(standards|exceptions|baseline)\.json/;
+        // the gate's own files and state: the Tech Lead's json files and the .negoptim/ folder (baseline, reviews, logs)
+        const protectedFile = /\.negoptim-(standards|exceptions|baseline)\.json|[\\/]\.negoptim[\\/]/;
         if (['Edit', 'Write', 'NotebookEdit'].includes(input.tool_name)) {
-            if (protectedFile.test(t.file_path || '')) block('negOptim gate: this file is controlled by the Tech Lead. Write a request to negoptim-exception-requests.md instead.');
+            if (protectedFile.test(t.file_path || '')) block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. Write a request to negoptim-exception-requests.md instead.');
             process.exit(0);
         }
-        // reading the gate's files is fine; changing them is not
+        // reading the gate's files is fine; changing them, or running the gate's own scripts, is not
+        const gateFiles = /\.negoptim(-(standards|exceptions|baseline)\.json|[\\/]|(?=[\s"';|&)]|$))/;
         const writes = /(>|\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|writeFile|unlink)/i;
-        if ((protectedFile.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: baseline and exception files can only be changed by a person.');
+        if ((gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
+        if (/\b(gate|scope|ai-review)\.mjs\b/.test(cmd)) block('negOptim gate: only Claude Code runs the gate scripts. Run check-standards.mjs to check your code.');
         const isDeploy = /\b(sf|sfdx)(\.cmd)?\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report)\b)/.test(cmd) || /\bdeploy\.(mjs|js|sh|ps1)\b/.test(cmd) || /force:(source|mdapi):deploy/.test(cmd);
         if (!isDeploy) { if (orgWrite) askApproval(cmd, input.permission_mode); process.exit(0); }
         const r = check(root);
