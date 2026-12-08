@@ -1,6 +1,6 @@
 {
   "name": "negoptim-standards",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "negOptim company coding standard for Salesforce (approved by the Senior Tech Lead, decision snapshot 2026-12-07): Apex, triggers, SOQL/DML, async, integration, LWC, Visualforce/Aura and metadata, with a standards checker.",
   "author": {
     "name": "ULiT"
