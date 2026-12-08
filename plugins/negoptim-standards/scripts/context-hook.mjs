@@ -48,16 +48,24 @@ function selectSkills(file, content) {
 
 const debug = (msg) => { if (process.env.NEGOPTIM_HOOK_LOG) fs.appendFileSync(process.env.NEGOPTIM_HOOK_LOG, `${new Date().toISOString()} context-hook ${msg}\n`); };
 
+// Each skill is added once per session (it stays in the conversation afterwards). The record is cleared on startup,
+// /clear and compaction ("reset" mode, SessionStart hook), because after compaction the earlier copy is gone.
+const sentFile = (root) => path.join(root, '.negoptim', 'context-sent.json');
+
 try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
     const root = findRoot(input.cwd || process.cwd());
     if (!root || !skillsDir) { debug(`no project or skills (root=${root})`); process.exit(0); }
+    if (process.argv[2] === 'reset') { fs.rmSync(sentFile(root), { force: true }); process.exit(0); }
     const t = input.tool_input || {};
     const file = t.file_path || '';
     if (!file) process.exit(0);
     const content = t.content || t.new_string || '';
-    const picks = selectSkills(file, content);
-    debug(`${file} -> ${picks.map((p) => p.skill).join(', ') || 'no skill'}`);
+    const session = input.session_id || 'unknown';
+    const sentRaw = fs.existsSync(sentFile(root)) ? JSON.parse(fs.readFileSync(sentFile(root), 'utf8')) : {};
+    const sent = sentRaw.session === session ? sentRaw : { session, skills: [] };
+    const picks = selectSkills(file, content).filter((p) => !sent.skills.includes(p.skill));
+    debug(`${file} -> ${picks.map((p) => p.skill).join(', ') || 'nothing new'} (input fields: ${Object.keys(input).join(',')}; permission_mode=${input.permission_mode})`);
     if (!picks.length) process.exit(0);
 
     const parts = [];
@@ -69,8 +77,11 @@ try {
         if (total + block.length > CAP) break; // never cut a skill in the middle
         parts.push(block);
         total += block.length;
+        sent.skills.push(skill);
     }
     if (!parts.length) process.exit(0);
+    fs.mkdirSync(path.dirname(sentFile(root)), { recursive: true });
+    fs.writeFileSync(sentFile(root), JSON.stringify(sent));
     const context = `negOptim standard for ${path.basename(file)}: apply these rules to the code you write now. `
         + `Where a rule names an approved alternative, use it. Do not add anything the standard does not list.\n\n${parts.join('\n')}`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: context } }));

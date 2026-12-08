@@ -1,7 +1,14 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" start", "timeout": 60 }] }
+      {
+        "matcher": "startup|clear",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" start", "timeout": 120 }]
+      },
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/context-hook.mjs\" reset", "timeout": 30 }]
+      }
     ],
     "PreToolUse": [
       {
@@ -10,7 +17,7 @@
       },
       {
         "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" pre", "timeout": 300 }]
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" pre", "timeout": 600, "onFailure": "block" }]
       }
     ],
     "Stop": [
