@@ -20,7 +20,7 @@ The negOptim company coding standard for Salesforce: seven Claude Code skills, a
 claude plugin marketplace add samirmajzoub810/negoptim-claude-marketplace
 claude plugin install negoptim-standards@negoptim
 ```
-The repository is private: each developer needs read access on GitHub and git credentials on their machine. In a repository set up with section 2, Claude Code offers the marketplace and plugin when the folder is trusted.
+The repository is public: no GitHub account or invitation is needed. In a repository set up with section 2, Claude Code offers the marketplace and plugin when the folder is trusted.
 Restart Claude Code and check `/skills` (seven `negoptim-*` skills) and `/hooks`. From then on the gate is on in every Salesforce DX project you open; nothing else to set up. Its local state goes in `.negoptim/`, which ignores itself in git.
 Update: `claude plugin marketplace update negoptim`. Requires Node.js 18+.
 
