@@ -18,11 +18,24 @@ export function readSession(root) {
     return fs.existsSync(sessionFile(root)) ? JSON.parse(fs.readFileSync(sessionFile(root), 'utf8')) : null;
 }
 
+// Snapshot of the whole working tree (committed, staged, unstaged and untracked-but-not-ignored files), written as a
+// tree object through a temporary index file, so the developer's real index and files are not changed.
+// Works in repositories with or without commits.
+function snapshotTree(root) {
+    const indexFile = path.join(root, '.negoptim', 'snapshot.index');
+    fs.mkdirSync(path.dirname(indexFile), { recursive: true });
+    const env = { ...process.env, GIT_INDEX_FILE: indexFile };
+    spawnSync('git', ['add', '-A'], { cwd: root, env, encoding: 'utf8', maxBuffer: 200e6 });
+    const tree = spawnSync('git', ['write-tree'], { cwd: root, env, encoding: 'utf8' }).stdout.trim();
+    fs.rmSync(indexFile, { force: true });
+    return tree || EMPTY_TREE;
+}
+
 // Called by the SessionStart hook: records what was already there when the session started.
 export function startSession(root) {
     const info = { startedAt: new Date().toISOString(), git: inRepo(root) };
     if (info.git) {
-        info.baseline = git(root, ['stash', 'create']).stdout.trim() || headOrEmpty(root);
+        info.baseline = snapshotTree(root);
         info.untracked = git(root, ['ls-files', '--others', '--exclude-standard']).stdout.split('\n').filter(Boolean);
     }
     fs.mkdirSync(path.dirname(sessionFile(root)), { recursive: true });
