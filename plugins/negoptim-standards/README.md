@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.8.0
+# negoptim-standards (Claude Code plugin) v1.9.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -33,6 +33,8 @@ node ~/.claude/plugins/<…>/negoptim-standards/scripts/init-project.mjs .
 - `.negoptim-exceptions.json`, the approved exceptions;
 - `standards/check-standards.mjs` and `.github/workflows/negoptim-standards.yml`, for CI.
 
+The CI workflow checks only the lines a pull request adds or modifies (`--diff origin/<target branch>`, from the merge base), so existing code is never reported. A new file is checked whole; a renamed file without edits is not checked. The checker and the per-rule switches are taken from the target branch, so a pull request cannot weaken its own check.
+
 Commit them, put `.negoptim-*.json`, `standards/` and the workflow under the Tech Lead in `CODEOWNERS`, make the "negOptim standards" check required in branch protection, and add `.negoptim/` (the local findings log) to `.gitignore`.
 
 ## 3. When the standard does not fit (exceptions)
@@ -45,7 +47,18 @@ Entries without `approvedBy` and `reason` are ignored. If the decision should ch
 ## 4. AI review
 Set in `.negoptim-standards.json`: `"aiReview": "required"` (default: blocks if the review finds violations or cannot run), `"advisory"` (blocks on violations, allows if the review cannot run), or `"off"`. Only files changed since the last approved review are reviewed (state in `.negoptim/reviewed.json`). The review covers the whole standard, including different ways of writing a rule the pattern checker also covers (for example a query inside a helper that a loop calls). Problems the checker already reports, baseline entries and approved exceptions are not reported again. Each review is a `claude -p` call with the Sonnet model, read-only tools and a $3 cap; it typically takes 20–90 seconds.
 
-## 5. Findings log
+## 5. Per-rule switches (Tech Lead)
+The Tech Lead can change how one decision is enforced in a project, in `.negoptim-standards.json`:
+```json
+{ "aiReview": "required", "rules": { "apx-perm": "off", "cfg-api": "error", "lwc-properties": "warn" } }
+```
+- `"off"`: not reported by the checker, the gate, the AI review or CI.
+- `"warn"`: reported, never blocks.
+- `"error"`: blocks, and turns a warning rule into an error.
+
+Any other value, or a file that is not valid JSON, stops the check (fail closed). A rule id the checker does not know is named in a `NOTE` line, and nothing is switched. Claude cannot edit this file. For one file only, use an exception (section 3) instead.
+
+## 6. Findings log
 Each gate run appends to `.negoptim/findings.log` (JSON lines: time, file, line, decision id, message). CI uploads it as an artifact.
 
 ## Limits

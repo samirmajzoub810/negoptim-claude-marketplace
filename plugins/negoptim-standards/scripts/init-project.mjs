@@ -20,7 +20,7 @@ const write = (rel, text) => {
     fs.writeFileSync(p, text);
     console.log(`created ${rel}`);
 };
-write('.negoptim-standards.json', JSON.stringify({ standard: 'negOptim decision snapshot 2026-12-07', owner: 'Senior Tech Lead', aiReview: 'required' }, null, 2) + '\n');
+write('.negoptim-standards.json', JSON.stringify({ standard: 'negOptim decision snapshot 2026-12-07', owner: 'Senior Tech Lead', aiReview: 'required', rules: {} }, null, 2) + '\n');
 write('.negoptim-exceptions.json', '[]\n');
 write('standards/check-standards.mjs', fs.readFileSync(path.join(here, 'check-standards.mjs'), 'utf8'));
 write('.github/workflows/negoptim-standards.yml', fs.readFileSync(path.join(here, '..', 'templates', 'negoptim-standards.yml'), 'utf8').replaceAll('__DIRS__', dirs.join(' ')));

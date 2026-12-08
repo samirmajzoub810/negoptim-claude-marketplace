@@ -18,6 +18,10 @@ const skillsDir = path.resolve(here, '..', 'skills');
 const root = path.resolve(process.argv[2] || '.');
 const stateFile = path.join(root, '.negoptim', 'reviewed.json');
 const rel = (p) => path.relative(root, p).replace(/\\/g, '/');
+const readJson = (name, fallback) => (fs.existsSync(path.join(root, name)) ? JSON.parse(fs.readFileSync(path.join(root, name), 'utf8')) : fallback);
+// the Tech Lead's per-rule switches (see check-standards.mjs): "off" decisions are not reported, "warn" ones never block
+const ruleSwitches = readJson('.negoptim-standards.json', {}).rules || {};
+const offRules = Object.keys(ruleSwitches).filter((id) => ruleSwitches[id] === 'off');
 
 const project = path.join(root, 'sfdx-project.json');
 const dirs = fs.existsSync(project) ? JSON.parse(fs.readFileSync(project, 'utf8')).packageDirectories.map((p) => p.path) : ['force-app'];
@@ -64,6 +68,7 @@ const prompt = [
     known.length
         ? 'The pattern checker already reported these problems on the changed lines. Do not repeat them:\n' + known.join('\n')
         : 'The pattern checker reported no problems on the changed lines.',
+    ...(offRules.length ? [`The Tech Lead switched these decisions off for this project: do not report them: ${offRules.join(', ')}.`] : []),
     'ApexDoc (apx-doc) applies to the class header and to public/global methods of top-level classes; methods of inner wrapper classes do not need it.',
     'verdict = "fail" if there is at least one finding, otherwise "pass". Use the decision id in brackets from the skill (e.g. apx-helper).'
 ].join('\n');
@@ -84,25 +89,27 @@ try {
 }
 
 // filter in code, not by trusting the prompt
-const readJson = (name, fallback) => (fs.existsSync(path.join(root, name)) ? JSON.parse(fs.readFileSync(path.join(root, name), 'utf8')) : fallback);
 const baseline = new Set(readJson('.negoptim-baseline.json', []));
 const approved = readJson('.negoptim-exceptions.json', []).filter((e) => e.approvedBy && e.reason);
 const lineText = (file, n) => { try { return fs.readFileSync(file, 'utf8').split('\n')[n - 1]?.trim() || ''; } catch { return ''; } };
-const kept = [], suppressed = [];
+const kept = [], suppressed = [], advisory = [];
 for (const f of review.findings || []) {
     const file = path.resolve(root, f.file);
     const reason = !inScope(scope.files, file, f.line) ? 'not a line changed in this session'
-        : checkerFindings.some((s) => s.file === file && s.id === f.decisionId) ? 'the pattern checker already reports this decision in this file'
-            : baseline.has(`${rel(file)}|${f.decisionId}|${lineText(file, f.line)}`) ? 'recorded in the baseline'
-                : approved.some((e) => e.id === f.decisionId && e.file === rel(file)) ? 'approved exception' : null;
-    (reason ? suppressed : kept).push(reason ? { ...f, suppressedBy: reason } : f);
+        : ruleSwitches[f.decisionId] === 'off' ? 'rule switched off by the Tech Lead'
+            : checkerFindings.some((s) => s.file === file && s.id === f.decisionId) ? 'the pattern checker already reports this decision in this file'
+                : baseline.has(`${rel(file)}|${f.decisionId}|${lineText(file, f.line)}`) ? 'recorded in the baseline'
+                    : approved.some((e) => e.id === f.decisionId && e.file === rel(file)) ? 'approved exception' : null;
+    if (reason) suppressed.push({ ...f, suppressedBy: reason });
+    else (ruleSwitches[f.decisionId] === 'warn' ? advisory : kept).push(f);
 }
 const verdict = kept.length ? 'fail' : 'pass';
+for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix} (rule set to "warn": does not block)`);
 
 const log = path.join(root, '.negoptim', 'findings.log');
 fs.mkdirSync(path.dirname(log), { recursive: true });
 fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', scope: scope.mode, files: pending.map(rel), verdict,
-    findings: kept, suppressed, checkerFindings: checkerFindings.length }) + '\n');
+    findings: kept, advisory, suppressed, checkerFindings: checkerFindings.length }) + '\n');
 if (verdict === 'pass') {
     for (const f of targets) reviewed[rel(f)] = signature(f);
     fs.writeFileSync(stateFile, JSON.stringify(reviewed, null, 1));
