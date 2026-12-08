@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // negOptim context hook (PreToolUse on Edit / Write). Before Claude writes a file, it adds the negOptim skill that
 // matches that file to the context: the full skill for the file's own type, and the MUST rules of related skills
-// (for example SOQL rules when Apex contains a query). Only in projects with .negoptim-standards.json.
+// (for example SOQL rules when Apex contains a query). In every Salesforce DX project unless its
+// .negoptim-standards.json says "enabled": false (see project.mjs).
 // Output: JSON with hookSpecificOutput.additionalContext (capped by Claude Code, so the total is kept under the cap).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findRoot, stateDir } from './project.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CAP = 9500;
@@ -19,13 +21,6 @@ const readSkill = (name) => {
 // the MUST rules section only (everything before the first approved-choices / workflow / examples section)
 const mustRules = (text) => text.split(/\n## (?:Approved choices|Approved choices \(closed lists\)|Workflow|Examples|References)/)[0];
 
-function findRoot(dir) {
-    if (process.platform === 'win32' && /^\/[a-zA-Z]\//.test(dir)) dir = `${dir[1]}:${dir.slice(2)}`;
-    for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-        if (fs.existsSync(path.join(d, '.negoptim-standards.json'))) return d;
-        if (path.dirname(d) === d) return null;
-    }
-}
 
 // which skills apply to this file, and whether the full skill or its MUST rules are used
 function selectSkills(file, content) {
@@ -81,7 +76,7 @@ try {
         sent.skills.push(skill);
     }
     if (!parts.length) process.exit(0);
-    fs.mkdirSync(path.dirname(sentFile(root)), { recursive: true });
+    stateDir(root);
     fs.writeFileSync(sentFile(root), JSON.stringify(sent));
     const context = `negOptim standard for ${path.basename(file)}: apply these rules to the code you write now. `
         + `Where a rule names an approved alternative, use it. Do not add anything the standard does not list.\n\n${parts.join('\n')}`;

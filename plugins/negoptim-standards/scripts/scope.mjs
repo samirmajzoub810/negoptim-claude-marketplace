@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { stateDir } from './project.mjs';
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
@@ -55,7 +56,7 @@ export function startSession(root) {
         if (!tree) info.warning = 'Snapshot failed: the baseline is HEAD, so uncommitted work from before the session may be checked.';
         info.untracked = git(root, ['ls-files', '--others', '--exclude-standard']).stdout.split('\n').filter(Boolean);
     }
-    fs.mkdirSync(path.dirname(sessionFile(root)), { recursive: true });
+    stateDir(root);
     fs.writeFileSync(sessionFile(root), JSON.stringify(info, null, 1));
     return info;
 }
