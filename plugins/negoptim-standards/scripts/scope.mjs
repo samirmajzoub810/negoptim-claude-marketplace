@@ -29,6 +29,7 @@ const hunkLines = (diff) => {
 export function readSession(root) {
     return fs.existsSync(sessionFile(root)) ? JSON.parse(fs.readFileSync(sessionFile(root), 'utf8')) : null;
 }
+const readSessionSafe = (root) => { try { return readSession(root); } catch { return null; } };
 
 // Tree object of the whole working tree. The temporary index starts as a copy of the real one, so git only re-hashes
 // files whose stat data changed (fast on large repositories). Returns '' when git fails.
@@ -48,8 +49,15 @@ function snapshotTree(root) {
 }
 
 // Called by the SessionStart hook: records what was already there when the session started.
-export function startSession(root) {
-    const info = { startedAt: new Date().toISOString(), git: inRepo(root) };
+// An earlier baseline is kept while HEAD has not moved (same branch, nothing committed, pulled or checked out since), so
+// uncommitted work from an earlier session is still checked: closing and reopening Claude Code does not exempt it.
+// force (after a successful deployment) always records a new baseline.
+export function startSession(root, { force = false } = {}) {
+    const isGit = inRepo(root);
+    const head = isGit ? headOrEmpty(root) : null;
+    const prev = readSessionSafe(root);
+    if (!force && prev && prev.git === isGit && (!isGit || (prev.head && prev.head === head && prev.baseline))) return { ...prev, kept: true };
+    const info = { startedAt: new Date().toISOString(), git: isGit, head };
     if (info.git) {
         const tree = snapshotTree(root);
         info.baseline = tree || headOrEmpty(root);

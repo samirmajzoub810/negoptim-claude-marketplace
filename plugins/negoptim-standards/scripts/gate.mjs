@@ -49,10 +49,20 @@ const HELP = 'Fix each ERROR at its line, using the approved alternative it name
 // Commands that change an org or its data or configuration. They always need the developer's approval (Claude Code asks),
 // even when every check passes and even in repositories without the gate. Read-only commands (query, retrieve, describe,
 // test runs, org login) are not listed.
-const ORG_WRITE = /\b(sf|sfdx)(\.cmd)?\s+(project\s+deploy(?!\s+(preview|report)\b)|deploy\b|metadata\s+(deploy|create|update|delete)|data\s+(create|update|upsert|delete|import)|apex\s+run\b(?!\s+test\b)|org\s+(create|delete|assign)|package\s+(install|uninstall)|user\s+(create|update)|config\s+set)|force:(source:deploy|source:push|mdapi:deploy|data:|apex:execute)|\bdeploy\.(mjs|js|sh|ps1)\b/i;
+const ORG_WRITE = /\b(sf|sfdx)\s+(project\s+deploy(?!\s+(preview|report)\b)|deploy\b|metadata\s+(deploy|create|update|delete)|data\s+(create|update|upsert|delete|import)|apex\s+run\b(?!\s+test\b)|org\s+(create|delete|assign)|package\s+(install|uninstall)|user\s+(create|update)|config\s+set)|force:(source:deploy|source:push|mdapi:deploy|data:|apex:execute)|\bdeploy\.(mjs|js|sh|ps1)\b/i;
+// The same command however the CLI is called: quoted ('sf'), by path (C:\...\sf.cmd), as sf.exe or through npx @salesforce/cli.
+const normalize = (cmd) => cmd
+    .replace(/["'`]/g, ' ')
+    .replace(/(?:\bnpx\s+(?:-y\s+|--yes\s+)?)?@salesforce\/cli\b/gi, ' sf ')
+    .replace(/[^\s;&|()]*[\\/](sf|sfdx)(?:\.(?:cmd|exe|ps1))?(?=\s|$)/gi, ' $1')
+    .replace(/\b(sf|sfdx)\.(?:cmd|exe|ps1)\b/gi, '$1')
+    .replace(/\s+/g, ' ');
+// A check-only deployment (validation) does not change the org: it is checked like a deployment but needs no approval.
+// (-c means check-only only for the old force: commands; in sf it means --ignore-conflicts.)
+const isValidation = (c) => /--dry-run\b|--check-only\b|\bdeploy\s+validate\b|force:\S*deploy\b[^|;&\n]*\s-c\b/i.test(c);
+const isDeployCmd = (c) => /\b(sf|sfdx)\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report)\b)/i.test(c) || /\bdeploy\.(mjs|js|sh|ps1)\b/i.test(c) || /force:(source|mdapi):deploy/i.test(c);
 // A deployment that really changes the org (not a dry run, validation, report or preview).
-const isRealDeploy = (cmd) => (/\b(sf|sfdx)(\.cmd)?\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report|validate)\b)/.test(cmd) || /\bdeploy\.(mjs|js|sh|ps1)\b/.test(cmd)
-    || /force:(source|mdapi):deploy/.test(cmd)) && !/--dry-run|--check-only|-c\b|\bvalidate\b/.test(cmd);
+const isRealDeploy = (c) => isDeployCmd(c) && !/\bdeploy\s+validate\b/i.test(c) && !isValidation(c);
 // Modes in which Claude Code shows the developer an approval prompt. In other modes (bypassPermissions, auto, dontAsk)
 // an "ask" may not reach the developer, so the command is refused instead and the developer runs it.
 const PROMPTING_MODES = new Set(['default', 'acceptEdits', 'plan']);
@@ -70,25 +80,52 @@ const askApproval = (cmd, permissionMode) => {
 try {
     if (process.env.NEGOPTIM_REVIEWER) process.exit(0); // the AI reviewer's own session is never gated
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
-    const cmd = (input.tool_input || {}).command || '';
-    const orgWrite = mode === 'pre' && ['Bash', 'PowerShell'].includes(input.tool_name) && ORG_WRITE.test(cmd);
+    const rawCmd = (input.tool_input || {}).command || '';
+    const cmd = normalize(rawCmd);
+    const orgWrite = mode === 'pre' && ['Bash', 'PowerShell'].includes(input.tool_name) && ORG_WRITE.test(cmd) && !isValidation(cmd);
     const t = input.tool_input || {};
     if (mode === 'pre') {
         // The gate's own files and state are protected everywhere, also where the gate is off, so Claude can neither
         // turn the gate on or off nor change its settings, baseline or exceptions. Only a person changes them.
         const protectedFile = /\.negoptim-(standards|exceptions|baseline)\.json|[\\/]\.negoptim[\\/]/;
-        if (['Edit', 'Write', 'NotebookEdit'].includes(input.tool_name) && protectedFile.test(t.file_path || '')) {
+        const isFileTool = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'].includes(input.tool_name);
+        if (isFileTool && protectedFile.test(t.file_path || '')) {
             block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. Write a request to negoptim-exception-requests.md instead.');
         }
-        // reading the gate's files is fine; changing them, or running the gate's own scripts, is not
-        const gateFiles = /\.negoptim(-(standards|exceptions|baseline)\.json|[\\/]|(?=[\s"';|&)]|$))/;
-        const writes = /(>|\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|writeFile|unlink)/i;
-        if ((gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
+        // Claude Code settings: Claude must not disable this plugin or all hooks (that would switch the gate off).
+        if (isFileTool && /[\\/]\.claude[\\/]settings(\.local)?\.json$/i.test(t.file_path || '')) {
+            const touched = `${t.old_string || ''}\n${t.new_string || ''}\n${(t.edits || []).map((e) => `${e.old_string}\n${e.new_string}`).join('\n')}`;
+            let before = '';
+            try { before = fs.readFileSync(t.file_path, 'utf8'); } catch { /* new file */ }
+            const keepsPlugin = (text) => /"negoptim-standards@negoptim"\s*:\s*true/.test(text);
+            const disables = /negoptim|disableAllHooks|allowManagedHooksOnly/i.test(touched)
+                || /disableAllHooks/.test(t.content || '')
+                || (t.content !== undefined && keepsPlugin(before) && !keepsPlugin(t.content));
+            if (disables) block('negOptim gate: only a person can turn off the negOptim plugin or Claude Code hooks. Ask the developer; the Tech Lead decides per project with "enabled": false in .negoptim-standards.json.');
+        }
+        if (/\bclaude\s+plugin\s+(disable|uninstall|remove|rm)\b[^|;&\n]*negoptim|\bclaude\s+plugin\s+marketplace\s+(remove|rm)\s+negoptim\b/i.test(cmd)) {
+            block('negOptim gate: only a person can turn off or remove the negOptim plugin.');
+        }
+        // Reading the gate's files is fine; changing them, or running the gate's own scripts, is not. A redirection counts
+        // as a write only when it targets a gate file (2>/dev/null next to "cat .negoptim-standards.json" is fine).
+        const gateFiles = /\.negoptim(-(standards|exceptions|baseline)\.json|[\\/]|(?=[\s;|&)]|$))/;
+        const redirectsToGate = /(^|[^\d&>])>>?\s*\S*\.negoptim/.test(cmd);
+        const writes = /(\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate|touch|chmod)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Clear-Content|New-Item|writeFile|unlink|\[IO\.File\])/i;
+        if (redirectsToGate || (gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
         if (/\b(gate|scope|ai-review)\.mjs\b/.test(cmd)) block('negOptim gate: only Claude Code runs the gate scripts. Run check-standards.mjs to check your code.');
     }
     const root = findRoot(input.cwd || process.cwd());
-    if (!root) { if (orgWrite) askApproval(cmd, input.permission_mode); process.exit(0); }
-    if (mode === 'start') { startSession(root); process.exit(0); }
+    if (!root) { if (orgWrite) askApproval(rawCmd, input.permission_mode); process.exit(0); }
+    if (mode === 'start') {
+        // Keeps the baseline of an earlier session while the branch has not moved, so work spread over several sessions
+        // is still checked before it is deployed. Tells Claude that the gate is on and how to check its own changes.
+        const s = startSession(root);
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:
+            `negOptim standards gate is on in this project. Code changed since ${s.startedAt} (${s.kept ? 'an earlier session on this branch' : 'this session'}) `
+            + 'is checked before every deployment (pattern checker, then an AI review) and when you finish. Existing code is not checked. '
+            + 'Check your own changes with: node <negoptim skill base directory>/../../scripts/check-standards.mjs --changed force-app' } }));
+        process.exit(0);
+    }
     if (mode === 'post') {
         // After a successful real deployment (which the developer approved), the deployed code becomes the new baseline:
         // from now on only changes made after this deployment are checked. Dry runs, validations, reports, failures,
@@ -99,15 +136,14 @@ try {
         const succeeded = /Status:\s*Succeeded|Deployed Source|"success":\s*true/.test(out);
         const notReal = /Dry-run|"checkOnly":\s*true|Status:\s*Failed|Component Failures|Failing:\s*[1-9]|"success":\s*false/i.test(out);
         if (res.interrupted || !succeeded || notReal) process.exit(0);
-        startSession(root);
+        startSession(root, { force: true });
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
             additionalContext: 'negOptim: the deployment succeeded, so a new baseline was recorded. From now on only changes made after this deployment are checked.' } }));
         process.exit(0);
     }
     if (mode === 'pre') {
-        if (['Edit', 'Write', 'NotebookEdit'].includes(input.tool_name)) process.exit(0);
-        const isDeploy = /\b(sf|sfdx)(\.cmd)?\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report)\b)/.test(cmd) || /\bdeploy\.(mjs|js|sh|ps1)\b/.test(cmd) || /force:(source|mdapi):deploy/.test(cmd);
-        if (!isDeploy) { if (orgWrite) askApproval(cmd, input.permission_mode); process.exit(0); }
+        if (!['Bash', 'PowerShell'].includes(input.tool_name)) process.exit(0);
+        if (!isDeployCmd(cmd)) { if (orgWrite) askApproval(rawCmd, input.permission_mode); process.exit(0); }
         const r = check(root);
         if (r.status === 3) block(`negOptim gate could not check this session's changes, so the deployment is blocked.\n${r.text}`);
         if (r.status === 1) block(`negOptim gate BLOCKED this deployment. Only code changed in this session is checked.\n${r.text}\n${HELP}`);
@@ -118,7 +154,7 @@ try {
             if (a.status === 1) block(`negOptim AI review BLOCKED this deployment. Only code changed in this session is reviewed.\n${a.stdout.slice(-6000)}\n${HELP}`);
             if (a.status !== 0 && ai === 'required') block(`negOptim gate: the AI review could not run, so the deployment is blocked.\n${(a.stdout || a.stderr || a.error?.message || '').slice(-1500)}\nAsk the user to check that the claude CLI is logged in, or to set "aiReview": "advisory" in .negoptim-standards.json (Tech Lead decision).`);
         }
-        if (orgWrite) askApproval(cmd, input.permission_mode);
+        if (orgWrite) askApproval(rawCmd, input.permission_mode);
         process.exit(0);
     }
     if (mode === 'stop') {

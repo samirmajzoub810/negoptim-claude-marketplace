@@ -74,16 +74,37 @@ const prompt = [
     'verdict = "fail" if there is at least one finding, otherwise "pass". Use the decision id in brackets from the skill (e.g. apx-helper).'
 ].join('\n');
 
+// The prompt goes in on stdin and the arguments are passed without a shell, so quotes, <, >, & and line breaks in the
+// prompt reach the reviewer unchanged. A shell is used only when claude is a .cmd shim (npm install on Windows).
+const MODEL = 'sonnet';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'negoptim-review-'));
-const r = spawnSync('claude', ['-p', JSON.stringify(prompt), '--model', 'sonnet', '--permission-mode', 'dontAsk',
-    '--allowedTools', 'Read', 'Glob', 'Grep', '--add-dir', JSON.stringify(root), JSON.stringify(skillsDir),
-    '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(JSON.stringify(schema)), '--max-budget-usd', '3'],
-    { cwd: tmp, encoding: 'utf8', shell: true, timeout: 480000, maxBuffer: 50e6, env: { ...process.env, NEGOPTIM_REVIEWER: '1' } });
+const args = ['-p', '--model', MODEL, '--permission-mode', 'dontAsk', '--allowedTools', 'Read', 'Glob', 'Grep', '--add-dir', root, skillsDir,
+    '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--max-budget-usd', '3'];
+const opts = { cwd: tmp, input: prompt, encoding: 'utf8', timeout: 480000, maxBuffer: 50e6, env: { ...process.env, NEGOPTIM_REVIEWER: '1' } };
+// NEGOPTIM_CLAUDE_BIN: another claude executable (not on PATH), or a .mjs/.js stand-in used by the tests.
+const bin = process.env.NEGOPTIM_CLAUDE_BIN || 'claude';
+const started = Date.now();
+let r = /\.(mjs|js)$/.test(bin) ? spawnSync(process.execPath, [bin, ...args], opts) : spawnSync(bin, args, opts);
+if (r.error?.code === 'ENOENT' && process.platform === 'win32') {
+    const quote = (a) => `"${String(a).replace(/"/g, '""')}"`;
+    r = spawnSync(`${quote(bin)} ${args.map(quote).join(' ')}`, { ...opts, shell: true });
+}
+const seconds = Math.round((Date.now() - started) / 1000);
 
-let review;
+// Audit record of every review (prompt, raw answer, cost, time) in .negoptim/reviews/, so a reviewer's decision can be checked later.
+const reviewsDir = path.join(stateDir(root), 'reviews');
+fs.mkdirSync(reviewsDir, { recursive: true });
+const auditFile = path.join(reviewsDir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+const audit = { at: new Date().toISOString(), model: MODEL, seconds, files: pending.map((f) => ({ file: rel(f), changedLines: changedRanges(scope.files.get(f)) })),
+    checkerFindings: checkerFindings.length, prompt, exitCode: r.status, stdout: (r.stdout || '').slice(0, 200000), stderr: (r.stderr || '').slice(0, 20000) };
+fs.writeFileSync(auditFile, JSON.stringify(audit, null, 1));
+
+let review, cost;
 try {
     const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
+    cost = out.total_cost_usd;
     review = out.structured_output || JSON.parse(out.result);
+    if (!review || !Array.isArray(review.findings)) throw new Error('no findings list');
 } catch {
     console.log(`negOptim AI review could not run: ${(r.stderr || r.stdout || r.error?.message || 'no output').slice(0, 500)}`);
     process.exit(3);
@@ -108,8 +129,8 @@ const verdict = kept.length ? 'fail' : 'pass';
 for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix} (rule set to "warn": does not block)`);
 
 const log = path.join(stateDir(root), 'findings.log');
-fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', scope: scope.mode, files: pending.map(rel), verdict,
-    findings: kept, advisory, suppressed, checkerFindings: checkerFindings.length }) + '\n');
+fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', scope: scope.mode, model: MODEL, seconds, costUsd: cost,
+    audit: rel(auditFile), files: pending.map(rel), verdict, findings: kept, advisory, suppressed, checkerFindings: checkerFindings.length }) + '\n');
 if (verdict === 'pass') {
     for (const f of targets) reviewed[rel(f)] = signature(f);
     fs.writeFileSync(stateFile, JSON.stringify(reviewed, null, 1));
