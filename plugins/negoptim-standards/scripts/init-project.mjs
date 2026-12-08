@@ -10,6 +10,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(process.argv[2] || '.');
 const project = path.join(root, 'sfdx-project.json');
 if (!fs.existsSync(project)) { console.error('No sfdx-project.json here. Run this in the repository root.'); process.exit(1); }
+const isGit = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root, encoding: 'utf8' }).stdout.trim() === 'true';
+if (!isGit) { console.error('This must be a git repository: the gate checks only the changes made in each Claude Code session, and git identifies them.'); process.exit(1); }
 const dirs = JSON.parse(fs.readFileSync(project, 'utf8')).packageDirectories.map((p) => p.path);
 const write = (rel, text) => {
     const p = path.join(root, rel);
