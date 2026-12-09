@@ -61,6 +61,10 @@ const APEX_RULES = [
     ['ERROR', 'apx-crud', /Security\.stripInaccessible/, 'stripInaccessible is not approved: WITH USER_MODE / AccessLevel.USER_MODE'],
     ['ERROR', 'sq-sec', /\bFROM\s+\w+__c\b[^\]]*\bWITH\s+SYSTEM_MODE/i, 'WITH SYSTEM_MODE only for system objects that permission sets cannot grant']
 ];
+// the text patterns the syntax tree replaces
+const TREE_PATTERNS = ['bDouble', 'Database\\.executeBatch'];
+// not there in a repository copy made by an older plugin version: the text patterns are then used
+const apexAst = await import(new URL('./apex-ast.mjs', import.meta.url)).catch(() => null);
 const JS_RULES = [
     ['ERROR', 'lwj-modules', /CloseActionScreenEvent/, 'CloseActionScreenEvent is not approved'],
     ['ERROR', 'lwj-event', /\b(bubbles|composed)\s*:\s*true/, 'bubbles/composed events are not approved'],
@@ -132,8 +136,11 @@ function checkApex(file, raw) {
         add('ERROR', 'apx-doc', file, 1, 'file must start with the header /** @author … @date … @description … **/');
     }
     each(/\/\*(?!\*)/, raw, (m) => add('WARN', 'apx-doc', file, lineOf(raw, m.index), '/* */ block comment: use /** */ ApexDoc or //'));
-    checkLoops(file, src);
-    applyRules(APEX_RULES.filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch') && !(isTest && id === 'dml-partial')), file, src);
+    // structure rules: on the syntax tree when possible (apex-ast.mjs), else with the text patterns
+    const tree = apexAst?.checkApexTree(raw, file) ?? null;
+    if (tree) for (const f of tree) add(f.level, f.id, file, f.line, f.msg);
+    else checkLoops(file, src);
+    applyRules(APEX_RULES.filter(([, id, re]) => !(tree && TREE_PATTERNS.some((p) => re.source.includes(p)))).filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch') && !(isTest && id === 'dml-partial')), file, src);
     if (!isTest && /\bDatabase\.Batchable\b/.test(src) && !/\bBatchFactory\b/.test(src)) add('ERROR', 'apx-batch', file, 1, 'batches also implement BatchFactory');
     if (isTrigger && /\bon\s+\w+ChangeEvent\b/.test(src)) add('ERROR', 'as-cdc', file, 1, 'change event triggers are not approved');
     if (/implements\s+[^{]*\bQueueable\b/.test(src) && /System\.enqueueJob/.test(src)) add('ERROR', 'as-queue', file, 1, 'Queueable chaining is not approved');

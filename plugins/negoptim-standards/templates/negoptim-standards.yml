@@ -15,6 +15,7 @@ jobs:
       - name: Get the checker and settings from the target branch
         run: |
           git show "origin/${{ github.base_ref }}:standards/check-standards.mjs" > "$RUNNER_TEMP/check-standards.mjs"
+          for f in apex-ast.mjs apex-parser.bundle.mjs; do git show "origin/${{ github.base_ref }}:standards/$f" > "$RUNNER_TEMP/$f" 2>/dev/null || rm -f "$RUNNER_TEMP/$f"; done
           git show "origin/${{ github.base_ref }}:.negoptim-standards.json" > "$RUNNER_TEMP/negoptim-standards.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/negoptim-standards.json"
       # Only lines this pull request adds or modifies are checked; existing code is not reported.
       - name: Check the pull request's changes
