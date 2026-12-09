@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.12.0
+# negoptim-standards (Claude Code plugin) v1.13.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -31,6 +31,7 @@ node ~/.claude/plugins/<…>/negoptim-standards/scripts/init-project.mjs .
 ```
 `claude plugin details negoptim-standards` shows the install path. This creates:
 - `.negoptim-standards.json`, the Tech Lead's settings (`rules`, `aiReview`, `enabled`);
+- `.negoptim-known-syntax.json`, the constructs the code already uses (see section 8);
 - `.negoptim-baseline.json`, which records today's existing violations so legacy code does not block work. New code, and new copies of old violations, still fail;
 - `.negoptim-exceptions.json`, the approved exceptions;
 - `standards/` (the checker, `apex-ast.mjs`, the bundled parser and its licence) and `.github/workflows/negoptim-standards.yml`, for CI;
@@ -69,6 +70,15 @@ Each gate run appends to `.negoptim/findings.log` (JSON lines: time, file, line,
 
 ## 7. Checking your own changes
 `node <plugin>/scripts/check-standards.mjs --changed force-app` reports exactly what the gate will check (in a repository set up with section 2: `node standards/check-standards.mjs --changed force-app`). At session start the gate tells Claude this command, so Claude does not mistake existing problems for its own.
+
+## 8. Syntax no decision covers
+A rule can only catch what someone wrote it for. For Apex, the plugin also notices constructs that no decision, skill or existing code of the project mentions: an annotation, a platform class or type, or a statement such as `System.runAs`. It never blocks on them and never interrupts the developer.
+
+- The checker prints them as `INFO [undecided]` lines. The gate keeps those on the lines changed in the session in **`negoptim-undecided-syntax.md`** (project root): one entry per construct, with the kind, where it was seen, and checkboxes for the Tech Lead (approve, ban, needs an alternative). Existing entries and ticks are never overwritten.
+- The approval prompt for a deployment says how many were logged. The developer sends the file to the Tech Lead.
+- **What counts as known:** the skills’ text, the project’s own classes and objects, and everything the code already uses, which `init-project.mjs` records once in **`.negoptim-known-syntax.json`**. On negOptim’s 598 Apex files, learning from 90% and checking the rest, about 4% of files would log anything.
+- **To approve a construct:** add its lower-case name to `known` in `.negoptim-known-syntax.json` and add a row to the skill. **To ban it:** add a rule to the checker. Then delete the entry from the log. Claude cannot edit the known-syntax file.
+- It is active only in repositories that have `.negoptim-known-syntax.json`. `"undecidedSyntax": "off"` in `.negoptim-standards.json` switches it off. It does not run when a file cannot be parsed.
 
 ## Limits
 - The checker matches text patterns; the AI review covers judgment rules but is an LLM and can miss or over-report. Human review stays for design and business logic.

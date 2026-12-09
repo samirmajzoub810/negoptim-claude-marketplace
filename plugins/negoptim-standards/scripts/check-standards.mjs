@@ -140,6 +140,9 @@ function checkApex(file, raw) {
     const tree = apexAst?.checkApexTree(raw, file) ?? null;
     if (tree) for (const f of tree) add(f.level, f.id, file, f.line, f.msg);
     else checkLoops(file, src);
+    if (undecided) for (const c of apexAst.listConstructs(raw, file, projectSet) || []) {
+        if (!knownSyntax.has(c.name.toLowerCase())) add('INFO', 'undecided', file, c.line, undecided.describe(c));
+    }
     applyRules(APEX_RULES.filter(([, id, re]) => !(tree && TREE_PATTERNS.some((p) => re.source.includes(p)))).filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch') && !(isTest && id === 'dml-partial')), file, src);
     if (!isTest && /\bDatabase\.Batchable\b/.test(src) && !/\bBatchFactory\b/.test(src)) add('ERROR', 'apx-batch', file, 1, 'batches also implement BatchFactory');
     if (isTrigger && /\bon\s+\w+ChangeEvent\b/.test(src)) add('ERROR', 'as-cdc', file, 1, 'change event triggers are not approved');
@@ -356,6 +359,17 @@ if (changed) {
     files.length = 0;
     files.push(...keep);
 }
+// Undecided syntax (INFO lines): only where the repository has .negoptim-known-syntax.json and the settings do not say "off".
+const here = path.dirname(fileURLToPath(import.meta.url));
+let undecided = null, knownSyntax = null, projectSet = new Set();
+if (config.undecidedSyntax !== 'off' && fs.existsSync(path.join(root, '.negoptim-known-syntax.json')) && apexAst?.listConstructs) {
+    undecided = await import(new URL('./undecided.mjs', import.meta.url)).catch(() => null);
+    if (undecided) {
+        const dirs = fs.existsSync(path.join(root, 'sfdx-project.json')) ? JSON.parse(fs.readFileSync(path.join(root, 'sfdx-project.json'), 'utf8')).packageDirectories.map((d) => d.path) : ['force-app'];
+        knownSyntax = undecided.loadKnown(root, [path.join(here, '..', 'skills'), path.join(here, '..', '.claude', 'skills')].find((d) => fs.existsSync(d)));
+        projectSet = undecided.projectNames(root, dirs);
+    }
+}
 const bundles = new Set();
 for (const f of files) {
     const raw = fs.readFileSync(f, 'utf8');
@@ -377,7 +391,7 @@ const lineText = (f) => { try { return fs.readFileSync(f.file, 'utf8').split('\n
 const key = (f) => `${rel(f.file)}|${f.id}|${lineText(f)}`;
 
 if (writeBaseline) {
-    const keys = findings.map(key);
+    const keys = findings.filter((f) => f.level !== 'INFO').map(key);
     fs.writeFileSync(path.join(root, '.negoptim-baseline.json'), JSON.stringify(keys, null, 1));
     console.log(`baseline written: ${keys.length} existing findings will not block`);
     process.exit(0);
@@ -409,12 +423,13 @@ const active = scoped.filter((f) => {
     if (known.get(k) > 0) { known.set(k, known.get(k) - 1); baselined++; return false; }
     if (exceptions.some((e) => e.approvedBy && e.reason && e.id === f.id && e.file === rel(f.file))) { excepted++; return false; }
     return true;
-});
+}).filter((f, i, all) => f.level !== 'INFO' || !changed || all.findIndex((g) => g.level === 'INFO' && g.file === f.file && g.msg === f.msg) === i);
 const errors = active.filter((f) => f.level === 'ERROR');
+const notes = active.filter((f) => f.level === 'INFO');
 for (const f of active) console.log(`${f.level} [${f.id}] ${f.file}:${f.line} ${f.msg}`);
 for (const id of unknownSwitches) console.log(`NOTE "rules" in .negoptim-standards.json names "${id}", which this checker does not have: check the spelling`);
 const extra = [switchedOff && `${switchedOff} switched off`, changed && `${outOfDiff} outside the changed lines`].filter(Boolean).map((s) => `, ${s}`).join('');
-console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length} warnings, ${baselined} in baseline, ${excepted} approved exceptions${extra}`);
+console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length - notes.length} warnings${notes.length ? `, ${notes.length} undecided` : ''}, ${baselined} in baseline, ${excepted} approved exceptions${extra}`);
 if (logFile) {
     fs.mkdirSync(path.dirname(path.resolve(logFile)), { recursive: true });
     fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), files: files.length, errors: errors.length, baselined, excepted, switchedOff,

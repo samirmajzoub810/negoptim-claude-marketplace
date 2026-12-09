@@ -10,11 +10,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startSession, computeScope, inScope } from './scope.mjs';
 import { findRoot, readConfig, stateDir } from './project.mjs';
+const undecidedMod = await import(new URL('./undecided.mjs', import.meta.url)).catch(() => null);
 
 const mode = process.argv[2];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const block = (msg) => { process.stderr.write(msg + '\n'); process.exit(2); };
-const FINDING = /^(ERROR|WARN) \[([\w-]+)\] (.+?):(\d+) (.*)$/;
+const FINDING = /^(ERROR|WARN|INFO) \[([\w-]+)\] (.+?):(\d+) (.*)$/;
 
 function packageDirs(root) {
     const project = path.join(root, 'sfdx-project.json');
@@ -29,17 +30,24 @@ function check(root) {
     if (!targets.length) return { status: 0, text: '', scope };
     const r = spawnSync(process.execPath, [path.join(here, 'check-standards.mjs'), '--root', root, ...targets], { encoding: 'utf8', maxBuffer: 20e6 });
     if (!(r.stdout || '').includes('files checked')) return { status: 3, text: (r.stderr || r.stdout || 'checker failed').slice(-1500), scope };
-    const kept = [];
+    const kept = [], notes = [];
     let errors = 0;
     for (const line of r.stdout.split('\n')) {
         const m = FINDING.exec(line.trim());
         if (!m || !inScope(scope.files, m[3], Number(m[4]))) continue;
+        if (m[1] === 'INFO') {
+            const d = /^(.+?) \((.+?)\): /.exec(m[5]);
+            if (d) notes.push({ name: d[1], kind: d[2], file: path.relative(root, path.resolve(root, m[3])), line: Number(m[4]) });
+            continue;
+        }
         if (m[1] === 'ERROR') errors++;
         kept.push(line.trim());
     }
+    // constructs no decision covers: written to negoptim-undecided-syntax.md, never a reason to block
+    try { if (undecidedMod) undecidedMod.logUndecided(root, notes); } catch { /* a log problem must not block work */ }
     const log = path.join(stateDir(root), 'findings.log');
     fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'checker', scope: scope.mode, errors, findings: kept }) + '\n');
-    return { status: errors ? 1 : 0, text: kept.join('\n'), scope };
+    return { status: errors ? 1 : 0, text: kept.join('\n'), scope, undecided: new Set(notes.map((n) => n.name)).size };
 }
 
 const HELP = 'Fix each ERROR at its line, using the approved alternative it names, then retry. Fix only the listed lines, which are the code this session changed: '
@@ -66,12 +74,13 @@ const isRealDeploy = (c) => isDeployCmd(c) && !/\bdeploy\s+validate\b/i.test(c) 
 // Modes in which Claude Code shows the developer an approval prompt. In other modes (bypassPermissions, auto, dontAsk)
 // an "ask" may not reach the developer, so the command is refused instead and the developer runs it.
 const PROMPTING_MODES = new Set(['default', 'acceptEdits', 'plan']);
-const askApproval = (cmd, permissionMode) => {
+const askApproval = (cmd, permissionMode, undecided = 0) => {
     const short = cmd.length > 140 ? cmd.slice(0, 140) + '…' : cmd;
     const prompts = !permissionMode || PROMPTING_MODES.has(permissionMode);
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: prompts ? 'ask' : 'deny',
         permissionDecisionReason: prompts
             ? `This command changes a Salesforce org (${short}). Approve it yourself before it runs; checks have been run first.`
+              + (undecided ? ` ${undecided} construct(s) no decision covers were logged in negoptim-undecided-syntax.md for the Tech Lead.` : '')
             : `This command changes a Salesforce org (${short}). The current permission mode (${permissionMode}) would run it without asking the developer, so it was stopped. `
               + 'Ask the developer to run it themselves, or to switch to a mode that asks for approval (default or acceptEdits) and retry.' } }));
     process.exit(0);
@@ -87,7 +96,7 @@ try {
     if (mode === 'pre') {
         // The gate's own files and state are protected everywhere, also where the gate is off, so Claude can neither
         // turn the gate on or off nor change its settings, baseline or exceptions. Only a person changes them.
-        const protectedFile = /\.negoptim-(standards|exceptions|baseline)\.json|[\\/]\.negoptim[\\/]/;
+        const protectedFile = /\.negoptim-(standards|exceptions|baseline|known-syntax)\.json|[\\/]\.negoptim[\\/]/;
         const isFileTool = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'].includes(input.tool_name);
         if (isFileTool && protectedFile.test(t.file_path || '')) {
             block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. Write a request to negoptim-exception-requests.md instead.');
@@ -108,7 +117,7 @@ try {
         }
         // Reading the gate's files is fine; changing them, or running the gate's own scripts, is not. A redirection counts
         // as a write only when it targets a gate file (2>/dev/null next to "cat .negoptim-standards.json" is fine).
-        const gateFiles = /\.negoptim(-(standards|exceptions|baseline)\.json|[\\/]|(?=[\s;|&)]|$))/;
+        const gateFiles = /\.negoptim(-(standards|exceptions|baseline|known-syntax)\.json|[\\/]|(?=[\s;|&)]|$))/;
         const redirectsToGate = /(^|[^\d&>])>>?\s*\S*\.negoptim/.test(cmd);
         const writes = /(\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate|touch|chmod)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Clear-Content|New-Item|writeFile|unlink|\[IO\.File\])/i;
         if (redirectsToGate || (gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
@@ -154,7 +163,7 @@ try {
             if (a.status === 1) block(`negOptim AI review BLOCKED this deployment. Only code changed in this session is reviewed.\n${a.stdout.slice(-6000)}\n${HELP}`);
             if (a.status !== 0 && ai === 'required') block(`negOptim gate: the AI review could not run, so the deployment is blocked.\n${(a.stdout || a.stderr || a.error?.message || '').slice(-1500)}\nAsk the user to check that the claude CLI is logged in, or to set "aiReview": "advisory" in .negoptim-standards.json (Tech Lead decision).`);
         }
-        if (orgWrite) askApproval(rawCmd, input.permission_mode);
+        if (orgWrite) askApproval(rawCmd, input.permission_mode, r.undecided);
         process.exit(0);
     }
     if (mode === 'stop') {
