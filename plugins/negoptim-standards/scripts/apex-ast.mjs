@@ -81,3 +81,57 @@ export function checkApexTree(raw, file) {
     }, false);
     return found;
 }
+
+// ---- constructs a file uses (for the undecided-syntax log, see undecided.mjs) ----
+// Names that every Apex file uses and that never need a decision.
+export const BASICS = ['string', 'integer', 'long', 'decimal', 'boolean', 'date', 'datetime', 'time', 'id', 'blob', 'object', 'sobject', 'void',
+    'list', 'set', 'map', 'math', 'system', 'database', 'json', 'test', 'exception', 'type', 'schema', 'userinfo', 'label', 'trigger', 'apexpages',
+    'aurahandledexception', 'queryexception', 'dmlexception', 'aggregateresult', 'auraenabled', 'istest', 'testvisible', 'invocablemethod', 'invocablevariable'];
+const RARE_STATEMENTS = new Set(['RunAsStatement', 'DoWhileStatement', 'MergeStatement', 'UndeleteStatement']);
+
+// Annotations, platform types and platform classes used in the file, as [{ kind, name, line }]; null when the file cannot be parsed.
+// A name declared in the file, a project class (projectNames, lower case) and custom objects or fields (__c) are not platform names.
+export function listConstructs(raw, file, projectNames = new Set()) {
+    let tree;
+    let failed = false;
+    try {
+        const parser = ApexParserFactory.createParser(raw);
+        parser.removeErrorListeners();
+        parser.addErrorListener({ syntaxError: () => { failed = true; }, reportAmbiguity() {}, reportAttemptingFullContext() {}, reportContextSensitivity() {} });
+        tree = file.endsWith('.trigger') ? parser.triggerUnit() : parser.compilationUnit();
+    } catch { return null; }
+    if (failed) return null;
+    const local = new Set();
+    visit(tree, (n) => {
+        const k = kind(n);
+        if (['VariableDeclarator', 'FormalParameter', 'ClassDeclaration', 'InterfaceDeclaration', 'EnumDeclaration', 'PropertyDeclaration', 'EnhancedForControl', 'CatchClause'].includes(k)) {
+            for (const c of kids(n)) if (kind(c) === 'Id') local.add(c.getText().toLowerCase());
+        }
+    });
+    const isPlatform = (name) => !local.has(name.toLowerCase()) && !projectNames.has(name.toLowerCase()) && !/__\w+$/.test(name) && /^[A-Z]/.test(name);
+    const out = [];
+    visit(tree, (n) => {
+        const k = kind(n), line = n.start?.line || 1;
+        if (k === 'Annotation') out.push({ kind: 'annotation', name: '@' + kids(n)[1].getText(), line });
+        else if (k === 'TypeName') { const name = kids(n)[0].getText(); if (isPlatform(name)) out.push({ kind: 'type', name, line }); }
+        else if (k === 'DotExpression') { const r = kids(n)[0]; const name = r.getText().replace(/\.class$/i, ''); if (kind(r) === 'PrimaryExpression' && isPlatform(name)) out.push({ kind: 'class', name, line }); }
+        else if (RARE_STATEMENTS.has(k)) out.push({ kind: 'statement', name: k.replace('Statement', '').replace(/^RunAs$/, 'System.runAs'), line });
+    });
+    return out;
+}
+
+// Class, interface and enum names a file declares (lower case), including inner ones. Other files may use them by name.
+export function declaredNames(raw, file) {
+    let tree;
+    let failed = false;
+    try {
+        const parser = ApexParserFactory.createParser(raw);
+        parser.removeErrorListeners();
+        parser.addErrorListener({ syntaxError: () => { failed = true; }, reportAmbiguity() {}, reportAttemptingFullContext() {}, reportContextSensitivity() {} });
+        tree = file.endsWith('.trigger') ? parser.triggerUnit() : parser.compilationUnit();
+    } catch { return []; }
+    if (failed) return [];
+    const out = [];
+    visit(tree, (n) => { if (['ClassDeclaration', 'InterfaceDeclaration', 'EnumDeclaration'].includes(kind(n))) for (const c of kids(n)) if (kind(c) === 'Id') out.push(c.getText().toLowerCase()); });
+    return out;
+}
