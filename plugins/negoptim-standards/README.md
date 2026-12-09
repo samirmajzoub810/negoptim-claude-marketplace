@@ -33,7 +33,7 @@ node ~/.claude/plugins/<…>/negoptim-standards/scripts/init-project.mjs .
 - `.negoptim-standards.json`, the Tech Lead's settings (`rules`, `aiReview`, `enabled`);
 - `.negoptim-baseline.json`, which records today's existing violations so legacy code does not block work. New code, and new copies of old violations, still fail;
 - `.negoptim-exceptions.json`, the approved exceptions;
-- `standards/` (the checker, `apex-ast.mjs`, the bundled parser and its licence) and `.github/workflows/negoptim-standards.yml`, for CI. A repository set up before 1.12.0 keeps the text patterns in CI until these files are added;
+- `standards/` (the checker, `apex-ast.mjs`, the bundled parser and its licence) and `.github/workflows/negoptim-standards.yml`, for CI;
 - `.claude/settings.json` (merged, nothing removed): offers the `negoptim` marketplace (GitHub) and the plugin to every teammate who opens the repository, and lets Claude read the plugin's skill templates without asking each time. `--marketplace owner/repo` sets another marketplace repository;
 - `.negoptim/` in `.gitignore`.
 
