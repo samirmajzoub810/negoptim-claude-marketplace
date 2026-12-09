@@ -1,0 +1,14 @@
+apex-parser.bundle.mjs is the unmodified prebuilt file dist/browser/apex-parser.mjs of
+@apexdevtools/apex-parser 5.3.0 (https://github.com/apex-dev-tools/apex-parser), BSD-3-Clause.
+It includes the ANTLR 4 JavaScript runtime (https://github.com/antlr/antlr4), BSD-3-Clause.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met: (1) redistributions of source code retain the copyright notice, this list of conditions
+and the following disclaimer; (2) redistributions in binary form reproduce them in the documentation or other
+materials; (3) neither the name of the copyright holder nor the names of its contributors may be used to endorse or
+promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED. IN NO EVENT
+SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY OR
+CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.

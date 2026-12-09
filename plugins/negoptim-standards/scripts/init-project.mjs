@@ -27,7 +27,7 @@ const write = (rel, text) => {
 };
 write('.negoptim-standards.json', JSON.stringify({ standard: 'negOptim decision snapshot 2026-12-07', owner: 'Senior Tech Lead', aiReview: 'required', rules: {} }, null, 2) + '\n');
 write('.negoptim-exceptions.json', '[]\n');
-write('standards/check-standards.mjs', fs.readFileSync(path.join(here, 'check-standards.mjs'), 'utf8'));
+for (const f of ['check-standards.mjs', 'apex-ast.mjs', 'apex-parser.bundle.mjs', 'apex-parser.LICENSE.txt']) write(`standards/${f}`, fs.readFileSync(path.join(here, f), 'utf8'));
 write('.github/workflows/negoptim-standards.yml', fs.readFileSync(path.join(here, '..', 'templates', 'negoptim-standards.yml'), 'utf8').replaceAll('__DIRS__', dirs.join(' ')));
 
 // Team settings for Claude Code (merged into an existing file, nothing removed): every teammate who trusts the folder is
