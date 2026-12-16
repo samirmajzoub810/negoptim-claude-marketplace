@@ -1,6 +1,6 @@
-# negoptim-standards (Claude Code plugin) v1.14.1
+# negoptim-standards (Claude Code plugin) v1.15.0
 
-The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker and an AI reviewer that advise Claude and the developer while they work. By default nothing is ever blocked. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
+The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker and an AI reviewer. Claude fixes what an approved alternative can fix before deploying; where no approved alternative fits, it documents why and continues. Nobody waits for the Tech Lead. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
 | Part | What it does |
 |---|---|
@@ -10,7 +10,7 @@ The negOptim company coding standard for Salesforce: seven Claude Code skills, a
 | `scripts/find-helpers.mjs` | Lists which negOptim helpers (`NegoptimHelper`, `NegoptimBatch`, `BatchFactory`, `c/appHelper`) exist in the project and the org, so Claude reuses them instead of guessing. |
 | `scripts/check-standards.mjs` | Scans Apex, triggers, LWC and metadata. Prints each finding with its decision id and the approved alternative. Apex structure rules (`Double`, `Database.executeBatch`, SOQL/DML in loops) are checked on the syntax tree with the bundled apex-parser (`apex-ast.mjs`), so case, spacing, comments and strings do not matter; a call in a loop to a method of the same file that queries or writes is a warning. Other rules are text patterns, which also serve as fallback for a file that cannot be parsed. `--changed` reports only the lines the gate checks (what Claude and developers should run); `--diff <ref>` only a pull request's lines. |
 | `scripts/ai-review.mjs` | Before a deployment, a separate read-only Claude session reviews the files changed since the last approved review against the skills, for judgment rules a script cannot check (parallel helpers, sums in Apex instead of aggregates, missing ApexDoc, …). Blocks on violations. |
-| Gate (hooks) | **On by default** in every Salesforce DX project (a folder with `sfdx-project.json`), in **advise mode**: the checker runs after each edit (findings go to Claude), before every deploy command (checker and AI review; the findings go to Claude and into the developer's deploy prompt) and when Claude finishes (what is left is shown to the developer). Nothing is blocked. `"enforcement": "block"` in `.negoptim-standards.json` makes errors block deploys and send Claude back before it finishes; `"enabled": false` turns the plugin off for a project. Org changes still ask the developer. Claude cannot edit the gate's files or state, run the gate's scripts, reset the baseline, or turn the plugin or hooks off in Claude Code settings. |
+| Gate (hooks) | **On by default** in every Salesforce DX project (a folder with `sfdx-project.json`), in **advise mode**: the checker runs after each edit (findings go to Claude), before every deploy command (checker and AI review; the findings go to Claude and into the developer's deploy prompt) and when Claude finishes (what is left is shown to the developer). A deploy waits only for findings that an approved alternative can fix: Claude fixes them, or documents why no approved alternative fits (section 3), and retries. Nothing else blocks: not undecided syntax, not documented cases, not a review that could not run, and not Claude finishing. `"enforcement": "block"` in `.negoptim-standards.json` also sends Claude back before it finishes and blocks when a check cannot run; `"enabled": false` turns the plugin off for a project. Org changes still ask the developer. Claude cannot edit the gate's files or state, run the gate's scripts, reset the baseline, or turn the plugin or hooks off in Claude Code settings. |
 | `scripts/scope.mjs` | Decides what changed. The first session on a branch records the project as it is (committed and uncommitted work, via git); later sessions keep that baseline as long as HEAD has not moved, so work spread over several sessions is still checked before it is deployed. After a commit, pull or checkout, the next session records a new baseline (CI then covers the committed work). Only lines added or modified since the baseline are checked, and existing code is never reported. Changes the developer made by hand in that time are checked too. Without git, whole files modified since the baseline are checked. |
 | New baseline after a deployment | When a real deployment succeeds (the developer approved it), the deployed code becomes the new baseline. The next ticket can continue in the same session and only its new changes are checked. Dry runs, validations, reports, failures, failing tests and interrupted commands never reset it. The result is read from the command output; if Claude trims the output so the result is not visible, nothing is reset. |
 | `templates/negoptim-standards.yml` | GitHub Actions check for pull requests, using the checker from the target branch. |
@@ -42,19 +42,30 @@ The CI workflow checks only the lines a pull request adds or modifies (`--diff o
 
 Commit them, put `.negoptim-*.json`, `standards/`, `.claude/settings.json` and the workflow under the Tech Lead in `CODEOWNERS`, and make the "negOptim standards" check required in branch protection.
 
-## 3. When the standard does not fit (exceptions)
-Developers are never blocked while waiting for the Tech Lead:
-- **Syntax no rule mentions** is undecided, not forbidden. Claude uses it and keeps working; Apex constructs are logged in `negoptim-undecided-syntax.md`.
-- **A rule whose approved alternative cannot be used here** (for example `NegoptimHelper.checkFLS`, which is not global when negOptim is installed as a managed package): Claude adds a request to `negoptim-exception-requests.md` under a heading `## <decision id> · <file path>` (reason, alternatives tried) and continues. That finding is then shown as a warning "pending Tech Lead decision" and does not block the Stop hook or a deploy; the deploy prompt says how many are pending.
+## 3. The review folder: `negoptim-review/`
+Everything the plugin writes for people is in one folder at the project root, created at the first session and committed to git, so the team and the Tech Lead see it in every pull request. Every file is a table.
 
-The Tech Lead reviews the requests. To accept one permanently, a person adds an entry to `.negoptim-exceptions.json` (then the finding disappears):
+| File | What it holds | Written by |
+|---|---|---|
+| `negoptim-review/INDEX.md` | Start here: one row per check report (date, session, what triggered it, errors, AI review, fixed since the previous report, still open, documented cases, new undecided syntax, deploy or validation result, link) | The plugin |
+| `negoptim-review/reports/check-NNN-<session>.md` | One report per check: summary, findings with their approved replacement, what was fixed since the previous report, the code checked, and the result of the deployment or validation that followed | The plugin, every time: `/negoptim-standards:check`, the re-check of `/negoptim-standards:fix`, every check before a deployment or validation, and when Claude finishes a turn with changed code |
+| `negoptim-review/undecided.md` | Every case the standard does not settle yet, one row each, for the Tech Lead | The plugin (new syntax, any file type) and Claude (rules that cannot be followed here) |
+
+The developer is told on screen where the files are at session start and whenever a report is written. Claude cannot edit the reports or the index.
+
+**Undecided cases, never blocking:**
+- **New syntax** that no rule mentions: Claude uses it and keeps working. The plugin adds a row (the checker for Apex, the AI reviewer for every file type).
+- **A rule that cannot be followed here** (for example `NegoptimHelper.checkFLS`, which is not global when negOptim is installed as a managed package): Claude keeps its code, adds a row of Type `rule cannot be followed` with the rule, the file, why the code needs it and each approved option it checked, and continues. That finding is then a warning and does not hold a deploy. The AI reviewer checks each such row: if an approved option does fit, the deploy waits until Claude uses it.
+- **Tech Lead:** set each row's Status to `approved`, `banned` or `alternative added` and update the skills. `banned` and `alternative added` rows no longer let the code through.
+
+To accept a case permanently for one file without changing the skills, a person adds an entry to `.negoptim-exceptions.json` (then the finding disappears):
 ```json
 [{ "id": "apx-perm", "file": "force-app/main/default/classes/X.cls", "reason": "…", "approvedBy": "Tech Lead name", "date": "2026-12-08" }]
 ```
 Entries without `approvedBy` and `reason` are ignored. If the decision should change for everyone, update the standard and rebuild the plugin instead.
 
 ## 4. AI review
-Set in `.negoptim-standards.json`: `"aiReview": "required"` (default) or `"advisory"` run the review before deploys, `"off"` skips it. In advise mode its findings never block; with `"enforcement": "block"`, `"required"` blocks on violations and when the review cannot run, `"advisory"` only on violations. Only files changed since the last approved review are reviewed (state in `.negoptim/reviewed.json`). The review covers the whole standard, including different ways of writing a rule the pattern checker also covers (for example a query inside a helper that a loop calls). Problems the checker already reports, baseline entries and approved exceptions are not reported again. Each review is a `claude -p` call with the Sonnet model, read-only tools and a $3 cap. Measured in the end-to-end test: 15–18 seconds and about $0.20 per review, typically 1 to 3 reviews per ticket (a fixed file is reviewed again). The prompt goes in on stdin, so quotes and special characters in code reach the reviewer unchanged. Every review leaves an audit file in `.negoptim/reviews/` (prompt, changed lines, raw answer, time) and a line in the findings log with model, seconds and cost. `NEGOPTIM_CLAUDE_BIN` points to another `claude` executable if it is not on PATH.
+Set in `.negoptim-standards.json`: `"aiReview": "required"` (default) or `"advisory"` run the review before deploys, `"off"` skips it. Its findings hold a deploy until fixed or documented; a review that cannot run does not block (with `"enforcement": "block"` and `"required"`, it does). Only files changed since the last approved review are reviewed (state in `.negoptim/reviewed.json`). The review covers the whole standard, including different ways of writing a rule the pattern checker also covers (for example a query inside a helper that a loop calls). Problems the checker already reports, baseline entries and approved exceptions are not reported again. Each review is a `claude -p` call with the Sonnet model, read-only tools and a $3 cap. Measured in the end-to-end test: 15–18 seconds and about $0.20 per review, typically 1 to 3 reviews per ticket (a fixed file is reviewed again). The prompt goes in on stdin, so quotes and special characters in code reach the reviewer unchanged. Every review leaves an audit file in `.negoptim/reviews/` (prompt, changed lines, raw answer, time) and a line in the findings log with model, seconds and cost. `NEGOPTIM_CLAUDE_BIN` points to another `claude` executable if it is not on PATH.
 
 The AI review runs only before deployments that Claude runs. Deployments made outside Claude Code (VS Code, a terminal) are not reviewed; the pull request check (pattern checker) is the backstop.
 
@@ -78,10 +89,10 @@ Each gate run appends to `.negoptim/findings.log` (JSON lines: time, file, line,
 ## 8. Syntax no decision covers
 A rule can only catch what someone wrote it for. For Apex, the plugin also notices constructs that no decision, skill or existing code of the project mentions: an annotation, a platform class or type, or a statement such as `System.runAs`. It never blocks on them and never interrupts the developer.
 
-- The checker prints them as `INFO [undecided]` lines. The gate keeps those on the lines changed in the session in **`negoptim-undecided-syntax.md`** (project root): one entry per construct, with the kind, where it was seen, and checkboxes for the Tech Lead (approve, ban, needs an alternative). Existing entries and ticks are never overwritten.
+- The checker prints them as `INFO [undecided]` lines. The gate adds those on the lines changed in the session as rows of **`negoptim-review/undecided.md`** (section 3): one row per construct, with where it was seen and a Status for the Tech Lead. Existing rows and statuses are never overwritten. The AI reviewer adds the same kind of row for LWC, metadata and Flow files.
 - The approval prompt for a deployment says how many were logged. The developer sends the file to the Tech Lead.
 - **What counts as known:** the skills’ text, the project’s own classes and objects, and everything the code already uses, which `init-project.mjs` records once in **`.negoptim-known-syntax.json`**. On negOptim’s 598 Apex files, learning from 90% and checking the rest, about 4% of files would log anything.
-- **To approve a construct:** add its lower-case name to `known` in `.negoptim-known-syntax.json` and add a row to the skill. **To ban it:** add a rule to the checker. Then delete the entry from the log. Claude cannot edit the known-syntax file.
+- **To approve a construct:** add its lower-case name to `known` in `.negoptim-known-syntax.json` and add a row to the skill. **To ban it:** add a rule to the checker. Then set the row's Status. Claude cannot edit the known-syntax file.
 - It is active only in repositories that have `.negoptim-known-syntax.json`. `"undecidedSyntax": "off"` in `.negoptim-standards.json` switches it off. It does not run when a file cannot be parsed.
 
 ## 9. Slash commands
@@ -89,11 +100,11 @@ The checks still run by themselves before every deployment Claude starts and whe
 
 | Command | What it does |
 |---|---|
-| `/negoptim-standards:check` | Runs the rule scanner and the AI review on the code changed since the snapshot and writes a numbered report, `negoptim-reports/check-NNN.md`. Every run gets the next number, even when nothing changed, so earlier reports are never overwritten. |
+| `/negoptim-standards:check` | Runs the rule scanner and the AI review on the code changed since the snapshot and writes a numbered report in `negoptim-review/reports/`, with a row in `INDEX.md`. Every run gets the next number, even when nothing changed, so earlier reports are never overwritten. |
 | `/negoptim-standards:snapshot` | Says whether this session took a new snapshot of the code, kept one from an earlier session (git HEAD had not moved) or took one after a deployment, and what has changed since. |
 | `/negoptim-standards:fix` | Fixes what the last check of this session found, following each proposed replacement, then runs the check again and writes a new report. **It refuses to start when neither the rule scanner nor the AI review has run in this session**: the prerequisite runs before Claude sees the command, so Claude cannot skip it. A check run by the Stop hook counts. |
 
-Each report has a short summary (files and lines checked, counts, the AI review result), a note on whether this session took a new snapshot, and one table by file: new syntax in the changed lines, each violation with its source (scanner or AI review), and the proposed replacement. Undecided constructs are listed but are not offered as fixes. The `negoptim-reports/` folder ignores itself in git.
+The report format is described in section 3. Undecided constructs go to `undecided.md`, not into the findings, and are not offered as fixes.
 
 The commands are user-only (`disable-model-invocation`), so Claude never runs them on its own. A run of the AI review costs about $0.20 to $0.45 and 15 to 60 seconds, from your own Claude usage; a review that already passed for exactly the same code is not asked again.
 

@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { computeScope, inScope, changedRanges } from './scope.mjs';
 import { stateDir } from './project.mjs';
+import { REVIEW_DIR, pendingCases, isPendingFor, addUndecided } from './review-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skillsDir = path.resolve(here, '..', 'skills');
@@ -49,10 +50,16 @@ const schema = {
     type: 'object', required: ['verdict', 'findings'],
     properties: {
         verdict: { type: 'string', enum: ['pass', 'fail'] },
+        undecided: { type: 'array', items: { type: 'object', required: ['file', 'line', 'name'],
+            properties: { file: { type: 'string' }, line: { type: 'integer' }, name: { type: 'string' }, why: { type: 'string' } } } },
         findings: { type: 'array', items: { type: 'object', required: ['file', 'line', 'decisionId', 'problem', 'fix'],
-            properties: { file: { type: 'string' }, line: { type: 'integer' }, decisionId: { type: 'string' }, problem: { type: 'string' }, fix: { type: 'string' } } } }
+            properties: { file: { type: 'string' }, line: { type: 'integer' }, decisionId: { type: 'string' }, problem: { type: 'string' }, fix: { type: 'string' },
+                alternativeExists: { type: 'boolean' } } } }
     }
 };
+// cases Claude documented in negoptim-review/undecided.md as "rule cannot be followed" (no approved option fits)
+const requestsFile = path.join(root, REVIEW_DIR, 'undecided.md');
+const requested = pendingCases(root);
 const known = checkerFindings.map((f) => `- ${rel(f.file)}:${f.line} [${f.id}] ${f.msg}`);
 const prompt = [
     'You are the negOptim code reviewer. Review ONLY the code changed in this session, listed below. Everything else in these files is existing code: do not report it, even if it breaks the standard.',
@@ -70,6 +77,11 @@ const prompt = [
         ? 'The pattern checker already reported these problems on the changed lines. Do not repeat them:\n' + known.join('\n')
         : 'The pattern checker reported no problems on the changed lines.',
     ...(offRules.length ? [`The Tech Lead switched these decisions off for this project: do not report them: ${offRules.join(', ')}.`] : []),
+    ...(requested.length ? [`The developer's AI documented these deviations in ${requestsFile}, saying no approved alternative fits: ${requested.map((r) => `${r.id} in ${r.file}`).join('; ')}. `
+        + 'Read that file. For each one on a changed line, check the skills: if an approved alternative does fit this code, report it as a finding with alternativeExists = true and name that alternative in fix. '
+        + 'If none fits, report nothing for it. For every other finding, set alternativeExists = true when the skills name an approved replacement that fits.'] : []),
+    'Separately, list in "undecided" (not in findings) any platform feature, annotation, base component, module, metadata element or pattern on a changed line that no skill mentions at all, '
+        + 'in any file type, so the Tech Lead can decide it. Ordinary language (variables, loops, strings, standard types) is not undecided. These never fail the review.',
     'ApexDoc (apx-doc) applies to the class header and to public/global methods of top-level classes; methods of inner wrapper classes do not need it.',
     'verdict = "fail" if there is at least one finding, otherwise "pass". Use the decision id in brackets from the skill (e.g. apx-helper).'
 ].join('\n');
@@ -114,33 +126,33 @@ try {
 const baseline = new Set(readJson('.negoptim-baseline.json', []));
 const approved = readJson('.negoptim-exceptions.json', []).filter((e) => e.approvedBy && e.reason);
 const lineText = (file, n) => { try { return fs.readFileSync(file, 'utf8').split('\n')[n - 1]?.trim() || ''; } catch { return ''; } };
-// requests for the Tech Lead ("## <decision id> · <file>" in negoptim-exception-requests.md): shown, never blocking
-const requestsFile = path.join(root, 'negoptim-exception-requests.md');
-const requested = [];
-if (fs.existsSync(requestsFile)) {
-    for (const m of fs.readFileSync(requestsFile, 'utf8').matchAll(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/gm)) {
-        requested.push({ id: m[1], file: m[2].replace(/\\/g, '/').replace(/^\.?\//, '') });
-    }
-}
-const isPending = (f, file) => requested.some((p) => p.id === f.decisionId && (rel(file) === p.file || rel(file).endsWith('/' + p.file)));
+const isPending = (f, file) => isPendingFor(requested, f.decisionId, rel(file));
 const kept = [], suppressed = [], advisory = [];
 for (const f of review.findings || []) {
     const file = path.resolve(root, f.file);
+    const challenged = f.alternativeExists === true && isPending(f, file); // documented as "no alternative", but one fits
     const reason = !inScope(scope.files, file, f.line) ? 'not a line changed in this session'
         : ruleSwitches[f.decisionId] === 'off' ? 'rule switched off by the Tech Lead'
-            : checkerFindings.some((s) => s.file === file && s.id === f.decisionId) ? 'the pattern checker already reports this decision in this file'
+            : !challenged && checkerFindings.some((s) => s.file === file && s.id === f.decisionId) ? 'the pattern checker already reports this decision in this file'
                 : baseline.has(`${rel(file)}|${f.decisionId}|${lineText(file, f.line)}`) ? 'recorded in the baseline'
                     : approved.some((e) => e.id === f.decisionId && e.file === rel(file)) ? 'approved exception' : null;
     if (reason) suppressed.push({ ...f, suppressedBy: reason });
-    else if (isPending(f, file)) advisory.push({ ...f, fix: `${f.fix} [pending Tech Lead decision, see negoptim-exception-requests.md: does not block]` });
+    else if (challenged) kept.push({ ...f, problem: `${f.problem} (documented in negoptim-review/undecided.md as having no approved alternative, but one fits)` });
+    else if (isPending(f, file)) advisory.push({ ...f, fix: `${f.fix} [pending Tech Lead decision, see negoptim-review/undecided.md: does not block]` });
     else (ruleSwitches[f.decisionId] === 'warn' ? advisory : kept).push(f);
 }
+// constructs no skill mentions, in any file type: rows in negoptim-review/undecided.md (never a reason to fail)
+let newUndecided = 0;
+try {
+    newUndecided = addUndecided(root, (review.undecided || []).filter((u) => u && u.name && inScope(scope.files, path.resolve(root, u.file), u.line))
+        .map((u) => ({ name: u.name, kind: 'found by the AI review', file: path.resolve(root, u.file), line: u.line, why: u.why ? `${u.why} (found by the AI review)` : '' })));
+} catch { /* a log problem must not fail the review */ }
 const verdict = kept.length ? 'fail' : 'pass';
 for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix}${/pending Tech Lead decision/.test(f.fix) ? '' : ' (rule set to "warn": does not block)'}`);
 
 const log = path.join(stateDir(root), 'findings.log');
 fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', trigger: process.env.NEGOPTIM_TRIGGER || 'pre', sessionId: process.env.NEGOPTIM_SESSION_ID || null, scope: scope.mode, model: MODEL, seconds, costUsd: cost,
-    audit: rel(auditFile), files: pending.map(rel), verdict, findings: kept, advisory, suppressed, checkerFindings: checkerFindings.length }) + '\n');
+    audit: rel(auditFile), files: pending.map(rel), verdict, findings: kept, advisory, suppressed, newUndecided, checkerFindings: checkerFindings.length }) + '\n');
 if (verdict === 'pass') {
     for (const f of targets) reviewed[rel(f)] = signature(f);
     fs.writeFileSync(stateFile, JSON.stringify(reviewed, null, 1));

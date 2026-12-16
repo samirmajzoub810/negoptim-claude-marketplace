@@ -143,11 +143,23 @@ function hasFlsHelper() {
 
 // Requests Claude wrote for the Tech Lead when an approved alternative cannot be used, one per heading
 // "## <decision id> · <file>" in negoptim-exception-requests.md. Until the Tech Lead decides, the finding is shown but does not block.
+// Since v1.15: rows of negoptim-review/undecided.md with Type "rule cannot be followed", a Rule id, a File and a Status that
+// is not banned / alternative added. The headings of the older negoptim-exception-requests.md are still read.
 function pendingRequests() {
-    const p = path.join(root, 'negoptim-exception-requests.md');
-    if (!fs.existsSync(p)) return [];
     const out = [];
-    each(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/m, fs.readFileSync(p, 'utf8'), (m) => out.push({ id: m[1], file: m[2].replace(/\\/g, '/') }));
+    const table = path.join(root, 'negoptim-review', 'undecided.md');
+    if (fs.existsSync(table)) {
+        for (const line of fs.readFileSync(table, 'utf8').split(/\r?\n/)) {
+            if (!/^\s*\|/.test(line)) continue;
+            const c = line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((x) => x.trim());
+            if (c.length < 9 || !/cannot|violat/i.test(c[2]) || /banned|alternative/i.test(c[8])) continue;
+            const id = (/[a-z]{2,4}-[\w-]+/.exec(c[3]) || [])[0];
+            const file = (/[^\s`:]+\.[\w-]+(?:\.xml)?/.exec(c[4].replace(/`/g, '')) || [])[0];
+            if (id && file) out.push({ id, file: file.replace(/\\/g, '/') });
+        }
+    }
+    const p = path.join(root, 'negoptim-exception-requests.md');
+    if (fs.existsSync(p)) each(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/m, fs.readFileSync(p, 'utf8'), (m) => out.push({ id: m[1], file: m[2].replace(/\\/g, '/') }));
     return out;
 }
 
@@ -500,7 +512,7 @@ const active = scoped.filter((f) => {
     if (exceptions.some((e) => e.approvedBy && e.reason && e.id === f.id && e.file === rel(f.file))) { excepted++; return false; }
     const isPending = (p) => { const q = p.file.replace(/^\.?\//, ''), r = rel(f.file); return p.id === f.id && (r === q || r.endsWith('/' + q)); };
     if (f.level === 'ERROR' && pending.some(isPending)) {
-        f.level = 'WARN'; f.msg += ' [pending Tech Lead decision, see negoptim-exception-requests.md: does not block]'; pendingCount++;
+        f.level = 'WARN'; f.msg += ' [pending Tech Lead decision, see negoptim-review/undecided.md: does not block]'; pendingCount++;
     }
     return true;
 }).filter((f, i, all) => f.level !== 'INFO' || !changed || all.findIndex((g) => g.level === 'INFO' && g.file === f.file && g.msg === f.msg) === i);

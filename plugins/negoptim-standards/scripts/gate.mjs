@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { startSession } from './scope.mjs';
 import { findRoot, readConfig } from './project.mjs';
 import { runChecker } from './checks.mjs';
+import { ensureReviewFiles, writeReport, recordDeployResult, aiResult, openCases, REVIEW_DIR } from './review-files.mjs';
 
 const mode = process.argv[2];
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,11 +27,11 @@ const settingsWithGateEnv = (root) => [path.join(root, '.claude'), path.join(os.
     .flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => path.join(d, f)))
     .find((f) => { try { return GATE_ENV.test(fs.readFileSync(f, 'utf8')); } catch { return false; } });
 
+const DOCUMENT = 'add a row to negoptim-review/undecided.md: | <next #> | <the syntax you kept> | rule cannot be followed | <decision id> | <file path> | <why the code needs it> | <each approved option you checked and why it does not fit> | <today> | open |';
 const HELP = 'Fix each ERROR at its line, using the approved alternative it names, then retry. Fix only the listed lines, which are the code this session changed: '
-    + 'do not change other code, and do not fix existing problems elsewhere. If the approved alternative cannot be used here (for example the helper it names '
-    + 'is not available in this project), do not stop and never ask the developer to edit .negoptim-exceptions.json: add a request to negoptim-exception-requests.md '
-    + 'that starts with the heading "## <decision id> · <file path>" followed by the reason and the alternatives tried, then continue. The finding then stays '
-    + 'visible as pending for the Tech Lead but no longer blocks. Syntax that no rule mentions is not a violation: use it and keep working.';
+    + 'do not change other code, and do not fix existing problems elsewhere. If no approved alternative can work here (for example the helper it names '
+    + 'is not available in this project), do not stop and never ask the developer to edit .negoptim-exceptions.json: keep your code, ' + DOCUMENT + ' and continue. '
+    + 'The finding then stays visible as pending for the Tech Lead but no longer blocks. Syntax that no rule mentions is not a violation: use it and keep working.';
 
 // Commands that change an org or its data or configuration. They always need the developer's approval (Claude Code asks),
 // even when every check passes and even in repositories without the gate. Read-only commands (query, retrieve, describe,
@@ -61,8 +62,8 @@ const askApproval = (cmd, permissionMode, undecided = 0, pending = 0, advice = {
         permissionDecisionReason: prompts
             ? `This command changes a Salesforce org (${short}). Approve it yourself before it runs; checks have been run first.`
               + (advice.summary ? ` ${advice.summary}` : '')
-              + (undecided ? ` ${undecided} construct(s) no decision covers were logged in negoptim-undecided-syntax.md for the Tech Lead.` : '')
-              + (pending ? ` ${pending} finding(s) wait for a Tech Lead decision (negoptim-exception-requests.md) and do not block.` : '')
+              + (undecided ? ` ${undecided} construct(s) no decision covers were added to negoptim-review/undecided.md for the Tech Lead.` : '')
+              + (pending ? ` ${pending} finding(s) are documented cases in negoptim-review/undecided.md and do not block.` : '')
             : `This command changes a Salesforce org (${short}). The current permission mode (${permissionMode}) would run it without asking the developer, so it was stopped. `
               + 'Ask the developer to run it themselves, or to switch to a mode that asks for approval (default or acceptEdits) and retry.' } }));
     process.exit(0);
@@ -70,8 +71,11 @@ const askApproval = (cmd, permissionMode, undecided = 0, pending = 0, advice = {
 // Advise mode (default): findings never stop Claude or a deployment; they are given to Claude to fix and shown to the developer.
 // "enforcement": "block" in .negoptim-standards.json (Tech Lead decision) restores blocking. Invalid settings count as advise.
 const isBlocking = (root) => { try { return readConfig(root).enforcement === 'block'; } catch { return false; } };
+const DEPLOY_HELP = 'Fix each finding at its line with the approved alternative from the skills, without changing other code, then retry the deployment. '
+    + 'Only when no approved alternative can work here: keep your code, ' + DOCUMENT + ', and retry. '
+    + 'Documented cases do not block; the AI reviewer checks the claim. Syntax that no rule mentions is not a violation. In your summary to the developer, name the report file.';
 const ADVICE = 'These findings do not block. Fix the ones you can at their lines with the approved alternative named, without changing other code. '
-    + 'If an approved alternative cannot be used here, add a request to negoptim-exception-requests.md under "## <decision id> · <file path>" and continue. '
+    + 'If no approved alternative can work here, keep your code, ' + DOCUMENT + ' and continue. '
     + 'Mention what is left in your summary to the developer.';
 
 // Public API and component settings need the developer's confirmation (Tech Lead rule): an edit that adds @api to an LWC
@@ -113,10 +117,11 @@ try {
     if (mode === 'pre') {
         // The gate's own files and state are protected everywhere, also where the gate is off, so Claude can neither
         // turn the gate on or off nor change its settings, baseline or exceptions. Only a person changes them.
-        const protectedFile = /\.negoptim-(standards|exceptions|baseline|known-syntax)\.json|[\\/]\.negoptim[\\/]/;
+        // the reports and the index are a record: only the plugin writes them (Claude may add rows to undecided.md)
+        const protectedFile = /\.negoptim-(standards|exceptions|baseline|known-syntax)\.json|[\\/]\.negoptim[\\/]|[\\/]negoptim-review[\\/](reports[\\/]|INDEX\.md)/;
         const isFileTool = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'].includes(input.tool_name);
         if (isFileTool && protectedFile.test(t.file_path || '')) {
-            block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. Write a request to negoptim-exception-requests.md instead.');
+            block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. If no approved option fits, add a row to negoptim-review/undecided.md instead.');
         }
         // Claude Code settings: Claude must not disable this plugin or all hooks (that would switch the gate off).
         if (isFileTool && /[\\/]\.claude[\\/]settings(\.local)?\.json$/i.test(t.file_path || '')) {
@@ -152,10 +157,18 @@ try {
         // Keeps the baseline of an earlier session while the branch has not moved, so work spread over several sessions
         // is still checked before it is deployed. Tells Claude that the gate is on and how to check its own changes.
         const s = startSession(root, { sessionId: input.session_id || null });
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:
+        // the review folder always exists, so the developer and the Tech Lead find it
+        let openCount = 0;
+        try { ensureReviewFiles(root); openCount = openCases(root); } catch { /* never stop a session for this */ }
+        process.stdout.write(JSON.stringify({ systemMessage: `negOptim: review files are in ${REVIEW_DIR}/ (INDEX.md, undecided.md, reports/)${openCount ? `; ${openCount} undecided case(s) wait for the Tech Lead` : ''}.`,
+            hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:
+            `negOptim keeps its review files in ${REVIEW_DIR}/: every check writes a report there (indexed in INDEX.md), and undecided.md lists the cases the standard does not settle. `
+            + 'Mention the latest report file in your summary to the developer. '
+            +
             `negOptim standards gate is on in this project. Code changed since ${s.startedAt} (${s.kept ? 'an earlier session on this branch' : 'this session'}) `
             + (isBlocking(root) ? 'is checked before every deployment (pattern checker, then an AI review) and when you finish, and errors block. '
-                : 'is checked after each edit, before every deployment (pattern checker, then an AI review) and when you finish. The findings are advice: nothing is blocked, fix them where you can. ')
+                : 'is checked after each edit, before every deployment (pattern checker, then an AI review) and when you finish. A deployment waits until what an approved alternative can fix is fixed; '
+                + 'when no approved alternative fits, keep your code, document it as a row in negoptim-review/undecided.md and continue. Nothing else is blocked. ')
             + 'Existing code is not checked. '
             + 'Check your own changes with: node <negoptim skill base directory>/../../scripts/check-standards.mjs --changed force-app' } }));
         process.exit(0);
@@ -173,22 +186,33 @@ try {
         // After a successful real deployment (which the developer approved), the deployed code becomes the new baseline:
         // from now on only changes made after this deployment are checked. Dry runs, validations, reports, failures,
         // failing tests and interrupted commands never reset it. Claude Code gives hooks no exit code, so the output is read.
-        if (!['Bash', 'PowerShell'].includes(input.tool_name) || !isRealDeploy(cmd)) process.exit(0);
+        if (!['Bash', 'PowerShell'].includes(input.tool_name) || !isDeployCmd(cmd)) process.exit(0);
         const res = input.tool_response || {};
         const out = `${res.stdout || ''}\n${res.stderr || ''}`.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
         const succeeded = /Status:\s*Succeeded|Deployed Source|"success":\s*true/.test(out);
         const notReal = /Dry-run|"checkOnly":\s*true|Status:\s*Failed|Component Failures|Failing:\s*[1-9]|"success":\s*false/i.test(out);
-        if (res.interrupted || !succeeded || notReal) process.exit(0);
+        // the result of every deployment or validation goes into the report of the check that preceded it
+        let recorded = null;
+        try {
+            const failed = res.interrupted ? 'interrupted' : /Status:\s*Failed|Component Failures|Failing:\s*[1-9]|"success":\s*false/i.test(out) ? 'failed' : succeeded ? 'succeeded' : 'unknown (see the command output)';
+            recorded = recordDeployResult(root, input.session_id || null, { command: rawCmd.slice(0, 160), kind: isRealDeploy(cmd) && !/Dry-run|"checkOnly":\s*true/i.test(out) ? 'deployment' : 'validation', status: failed,
+                componentErrors: (/Component Failures \[(\d+)\]/.exec(out) || [])[1], testFailures: (/Failing:\s*(\d+)/.exec(out) || [])[1] });
+        } catch { /* recording must never stop the work */ }
+        const note = recorded ? ` The result was added to ${REVIEW_DIR}/reports/${recorded}.` : '';
+        if (!isRealDeploy(cmd) || res.interrupted || !succeeded || notReal) {
+            if (note) process.stdout.write(JSON.stringify({ systemMessage: `negOptim:${note}` }));
+            process.exit(0);
+        }
         // The deployment may have covered only some files. A new baseline would exempt all of them, so it is recorded only
         // when everything pending still passes the checker.
         if (runChecker(root, { trigger: 'post', sessionId: input.session_id || null }).status !== 0) {
             process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
-                additionalContext: 'negOptim: the deployment succeeded, but some changed code does not pass the checker, so the baseline was kept and that code is still checked.' } }));
+                additionalContext: `negOptim: the deployment succeeded, but some changed code does not pass the checker, so the baseline was kept and that code is still checked.${note}` } }));
             process.exit(0);
         }
         startSession(root, { force: true, sessionId: input.session_id || null, reason: 'deploy' });
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
-            additionalContext: 'negOptim: the deployment succeeded, so a new baseline was recorded. From now on only changes made after this deployment are checked.' } }));
+            additionalContext: `negOptim: the deployment succeeded, so a new baseline was recorded. From now on only changes made after this deployment are checked.${note}` } }));
         process.exit(0);
     }
     if (mode === 'pre') {
@@ -198,24 +222,40 @@ try {
         const envFile = settingsWithGateEnv(root);
         if (envFile && isBlocking(root)) block(`negOptim gate: ${envFile} sets a NEGOPTIM_REVIEWER or NEGOPTIM_CLAUDE_BIN variable, which would bypass the checks, so the deployment is blocked. Ask the developer to remove it.`);
         const blocking = isBlocking(root);
+        const started = new Date().toISOString();
         const r = runChecker(root, { trigger: 'pre', sessionId: input.session_id || null });
-        if (blocking && r.status === 3) block(`negOptim gate could not check this session's changes, so the deployment is blocked.\n${r.text}`);
-        if (blocking && r.status === 1) block(`negOptim gate BLOCKED this deployment. Only code changed in this session is checked.\n${r.text}\n${HELP}`);
-        const advice = [], summary = [];
-        if (r.status === 3) { advice.push(`The rule checker could not run: ${r.text.slice(-500)}`); summary.push('The rule checker could not run.'); }
-        if (r.status === 1) { advice.push(`Rule checker findings on the changed lines:\n${r.text}`); summary.push(`The rule checker found ${r.findings.filter((f) => f.level === 'ERROR').length} problem(s) in the changed code (they do not block).`); }
         let cfg = {};
         try { cfg = readConfig(root); } catch { /* invalid settings: defaults */ }
+        // every check before a deployment leaves a report in negoptim-review/reports/ and a row in INDEX.md
+        const report = (a) => {
+            try {
+                const ai = aiResult(root, a, started, cfg);
+                return writeReport(root, { trigger: 'deploy', sessionId: input.session_id || null, r, ai, started, newUndecided: (r.newUndecided || 0) + (ai.newUndecided || 0) });
+            } catch { return null; }
+        };
+        const reportNote = (rep) => (rep ? `\nnegOptim ${rep.line}` : '');
+        if (blocking && r.status === 3) block(`negOptim gate could not check this session's changes, so the deployment is blocked.\n${r.text}${reportNote(report(null))}`);
+        // in every mode: what an approved alternative can fix is fixed before deploying; documented "no alternative" cases pass
+        if (r.status === 1) block(`negOptim: fix these before deploying. Only code changed in this session is checked.\n${r.text}\n${DEPLOY_HELP}${reportNote(report('skipped'))}`);
+        const advice = [], summary = [];
+        if (r.status === 3) { advice.push(`The rule checker could not run: ${r.text.slice(-500)}`); summary.push('The rule checker could not run.'); }
+        const open = r.findings.filter((f) => f.level === 'WARN');
+        if (open.length) { advice.push(`Warnings and documented deviations:\n${open.map((f) => `WARN [${f.id}] ${f.file}:${f.line} ${f.msg}`).join('\n')}`); summary.push(`${open.length} warning(s) or documented deviation(s) remain for you to review.`); }
         const ai = cfg.aiReview || 'required';
+        let a = null;
         if (ai !== 'off' && (blocking || r.status !== 3)) {
-            const a = spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6,
+            a = spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6,
                 env: { ...process.env, NEGOPTIM_SESSION_ID: input.session_id || '', NEGOPTIM_TRIGGER: 'pre' } });
-            if (blocking && a.status === 1) block(`negOptim AI review BLOCKED this deployment. Only code changed in this session is reviewed.\n${a.stdout.slice(-6000)}\n${HELP}`);
-            if (blocking && a.status !== 0 && ai === 'required') block(`negOptim gate: the AI review could not run, so the deployment is blocked.\n${(a.stdout || a.stderr || a.error?.message || '').slice(-1500)}\nAsk the user to check that the claude CLI is logged in, or to set "aiReview": "advisory" in .negoptim-standards.json (Tech Lead decision).`);
-            if (a.status === 1 && /AI review found/.test(a.stdout || '')) { advice.push(`AI review findings:\n${a.stdout.slice(-6000)}`); summary.push(`The AI review found ${(a.stdout.match(/^ERROR /gm) || []).length} problem(s) (they do not block).`); }
-            else if (a.status !== 0) { advice.push(`The AI review could not run: ${(a.stdout || a.stderr || a.error?.message || '').slice(-500)}`); summary.push('The AI review could not run.'); }
+            if (a.status === 1 && /AI review found/.test(a.stdout || '')) block(`negOptim AI review: fix these before deploying. Only code changed in this session is reviewed.\n${a.stdout.slice(-6000)}\n${DEPLOY_HELP}${reportNote(report(a))}`);
+            if (blocking && a.status !== 0 && ai === 'required') block(`negOptim gate: the AI review could not run, so the deployment is blocked.${reportNote(report(a))}\n${(a.stdout || a.stderr || a.error?.message || '').slice(-1500)}\nAsk the user to check that the claude CLI is logged in, or to set "aiReview": "advisory" in .negoptim-standards.json (Tech Lead decision).`);
+            const aiWarn = (a.stdout || '').split('\n').filter((l) => l.startsWith('WARN '));
+            if (a.status === 0 && aiWarn.length) { advice.push(`AI review warnings and documented deviations:\n${aiWarn.join('\n')}`); summary.push(`The AI review left ${aiWarn.length} warning(s) or documented deviation(s) for you to review.`); }
+            if (a.status !== 0) { advice.push(`The AI review could not run: ${(a.stdout || a.stderr || a.error?.message || '').slice(-500)}`); summary.push('The AI review could not run.'); }
         }
-        const context = advice.length ? `negOptim checks before this deployment (advice, nothing is blocked):\n${advice.join('\n\n')}\n${ADVICE}` : '';
+        const rep = report(a);
+        if (rep) summary.push(`Report: ${rep.relPath}.`);
+        const context = (advice.length ? `negOptim checks before this deployment (nothing here blocks it):\n${advice.join('\n\n')}\n${ADVICE}\n` : '')
+            + (rep ? `negOptim ${rep.line} Name this report file in your summary to the developer.` : '');
         if (orgWrite) askApproval(rawCmd, input.permission_mode, r.undecided, r.pending, { summary: summary.join(' '), context });
         if (context) process.stdout.write(JSON.stringify({ systemMessage: `negOptim: ${summary.join(' ')}`, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: context } }));
         process.exit(0);
@@ -223,6 +263,20 @@ try {
     if (mode === 'stop') {
         if (input.stop_hook_active) process.exit(0); // one forced retry, then hand over to the person
         const r = runChecker(root, { trigger: 'stop', sessionId: input.session_id || null });
+        // a report whenever Claude finishes with code that changed since the last report (rule scanner only: the AI review
+        // runs before deployments and with /negoptim-standards:check)
+        let rep = null;
+        try {
+            const files = [...(r.scope?.files?.keys() || [])].sort();
+            const sig = files.map((f) => { try { return `${f}:${fs.statSync(f).mtimeMs}`; } catch { return f; } }).join('|') + `#${r.text}`;
+            const sigFile = path.join(root, '.negoptim', 'last-finish.json');
+            const prev = fs.existsSync(sigFile) ? JSON.parse(fs.readFileSync(sigFile, 'utf8')).sig : null;
+            if (files.length && sig !== prev) {
+                rep = writeReport(root, { trigger: 'finish', sessionId: input.session_id || null, r, newUndecided: r.newUndecided || 0,
+                    ai: { status: 'off', text: 'not run when Claude finishes (it runs before deployments and with /negoptim-standards:check)', short: 'not run', findings: [] } });
+                fs.writeFileSync(sigFile, JSON.stringify({ sig }));
+            }
+        } catch { /* a report problem must not stop the work */ }
         if (isBlocking(root)) {
             if (r.status === 3) block(`negOptim gate could not check this session's changes.\n${r.text}`);
             if (r.status === 1) block(`negOptim standards are not met yet for this session's changes.\n${r.text}\n${HELP}`);
@@ -230,7 +284,10 @@ try {
         }
         // advise mode: Claude is never sent back to work; the developer sees what is left
         const errors = r.findings.filter((f) => f.level === 'ERROR').length;
-        if (r.status === 1) process.stdout.write(JSON.stringify({ systemMessage: `negOptim: ${errors} standard finding(s) remain in this session's changed code. They do not block; run /negoptim-standards:check for a report or ask Claude to fix them.` }));
+        const parts = [];
+        if (r.status === 1) parts.push(`${errors} standard finding(s) remain in this session's changed code; they must be fixed before a deployment.`);
+        if (rep) parts.push(`New ${rep.line}`);
+        if (parts.length) process.stdout.write(JSON.stringify({ systemMessage: `negOptim: ${parts.join(' ')}` }));
         process.exit(0);
     }
     process.exit(0);

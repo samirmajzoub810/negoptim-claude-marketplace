@@ -8,7 +8,7 @@ import { computeScope, inScope } from './scope.mjs';
 import { stateDir } from './project.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const undecidedMod = await import(new URL('./undecided.mjs', import.meta.url)).catch(() => null);
+import { addUndecided } from './review-files.mjs';
 export const FINDING = /^(ERROR|WARN|INFO) \[([\w-]+)\] (.+?):(\d+) (.*)$/;
 
 export function packageDirs(root) {
@@ -43,9 +43,10 @@ export function runChecker(root, { trigger = 'gate', sessionId = null } = {}) {
         kept.push(line.trim());
         findings.push({ level: m[1], id: m[2], file, line: Number(m[4]), msg: m[5] });
     }
-    // constructs no decision covers: written to negoptim-undecided-syntax.md, never a reason to block
-    try { if (undecidedMod) undecidedMod.logUndecided(root, notes); } catch { /* a log problem must not block work */ }
+    // constructs no decision covers: a row in negoptim-review/undecided.md, never a reason to block
+    let newUndecided = 0;
+    try { newUndecided = addUndecided(root, notes); } catch { /* a log problem must not block work */ }
     log(errors, kept);
     return { status: errors ? 1 : 0, text: kept.join('\n'), scope, findings, notes, undecided: new Set(notes.map((n) => n.name)).size,
-        pending: findings.filter((f) => f.msg.includes('pending Tech Lead decision')).length };
+        pending: findings.filter((f) => f.msg.includes('pending Tech Lead decision')).length, newUndecided };
 }

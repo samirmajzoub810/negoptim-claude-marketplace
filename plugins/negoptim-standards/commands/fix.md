@@ -13,7 +13,7 @@ Otherwise fix each numbered item, and nothing else:
 1. Open the file at the line given. The code may have moved since the check, so match the problem described, not only the line number. If the problem is already gone, skip the item.
 2. Apply the proposed replacement (the text after "->" or after the colon), following the negOptim skill for that file type.
 3. Change only what the item needs. Do not change other code, and do not fix problems in code that is not listed.
-4. If no approved replacement fits an item, do not use the unapproved construct and do not invent one: write the case to negoptim-exception-requests.md (file, decision id, reason, alternatives tried) and tell the user.
+4. If no approved replacement can work for an item, keep the code, add a row to the table in negoptim-review/undecided.md (Type `rule cannot be followed`, the decision id, the file, why the code needs it, each approved option you checked and why it does not fit, Status `open`) and tell the user. Do not invent a replacement.
 
 Then run this with the Bash tool and a 600000 ms timeout, and tell the user the new report path and whether anything is left:
 
