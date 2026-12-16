@@ -127,6 +127,30 @@ function checkLoops(file, src) {
     }
 }
 
+// [apx-crud] NegoptimHelper.checkFLS can be required only where the project has it in its own source (negOptim itself).
+// Where negOptim is an installed managed package, checkFLS is not global and cannot be called, so the rule does not apply.
+let flsHelper = null;
+function hasFlsHelper() {
+    if (flsHelper === null) {
+        const sfdx = path.join(root, 'sfdx-project.json');
+        const dirs = fs.existsSync(sfdx) ? JSON.parse(fs.readFileSync(sfdx, 'utf8')).packageDirectories.map((p) => path.join(root, p.path)) : [root];
+        const all = [];
+        for (const d of dirs) if (fs.existsSync(d)) walk(d, all);
+        flsHelper = all.some((f) => path.basename(f) === 'NegoptimHelper.cls' && /\bstatic\s+\w+\s+checkFLS\s*\(/.test(fs.readFileSync(f, 'utf8')));
+    }
+    return flsHelper;
+}
+
+// Requests Claude wrote for the Tech Lead when an approved alternative cannot be used, one per heading
+// "## <decision id> · <file>" in negoptim-exception-requests.md. Until the Tech Lead decides, the finding is shown but does not block.
+function pendingRequests() {
+    const p = path.join(root, 'negoptim-exception-requests.md');
+    if (!fs.existsSync(p)) return [];
+    const out = [];
+    each(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/m, fs.readFileSync(p, 'utf8'), (m) => out.push({ id: m[1], file: m[2].replace(/\\/g, '/') }));
+    return out;
+}
+
 function checkApex(file, raw) {
     const name = path.basename(file).replace(/\.(cls|trigger)$/, '');
     const isTrigger = file.endsWith('.trigger');
@@ -137,7 +161,7 @@ function checkApex(file, raw) {
     }
     each(/\/\*(?!\*)/, raw, (m) => add('WARN', 'apx-doc', file, lineOf(raw, m.index), '/* */ block comment: use /** */ ApexDoc or //'));
     // structure rules: on the syntax tree when possible (apex-ast.mjs), else with the text patterns
-    const tree = apexAst?.checkApexTree(raw, file) ?? null;
+    const tree = apexAst?.checkApexTree(raw, file, { checkFls: hasFlsHelper() }) ?? null;
     if (tree) for (const f of tree) add(f.level, f.id, file, f.line, f.msg);
     else checkLoops(file, src);
     if (undecided) for (const c of apexAst.listConstructs(raw, file, projectSet) || []) {
@@ -468,11 +492,16 @@ const scoped = findings.filter((f) => {
 const known = new Map();
 for (const k of readJson('.negoptim-baseline.json', [])) known.set(k, (known.get(k) || 0) + 1);
 const exceptions = readJson('.negoptim-exceptions.json', []);
-let baselined = 0, excepted = 0;
+const pending = pendingRequests();
+let baselined = 0, excepted = 0, pendingCount = 0;
 const active = scoped.filter((f) => {
     const k = key(f);
     if (known.get(k) > 0) { known.set(k, known.get(k) - 1); baselined++; return false; }
     if (exceptions.some((e) => e.approvedBy && e.reason && e.id === f.id && e.file === rel(f.file))) { excepted++; return false; }
+    const isPending = (p) => { const q = p.file.replace(/^\.?\//, ''), r = rel(f.file); return p.id === f.id && (r === q || r.endsWith('/' + q)); };
+    if (f.level === 'ERROR' && pending.some(isPending)) {
+        f.level = 'WARN'; f.msg += ' [pending Tech Lead decision, see negoptim-exception-requests.md: does not block]'; pendingCount++;
+    }
     return true;
 }).filter((f, i, all) => f.level !== 'INFO' || !changed || all.findIndex((g) => g.level === 'INFO' && g.file === f.file && g.msg === f.msg) === i);
 const errors = active.filter((f) => f.level === 'ERROR');
@@ -480,7 +509,7 @@ const notes = active.filter((f) => f.level === 'INFO');
 for (const f of active) console.log(`${f.level} [${f.id}] ${f.file}:${f.line} ${f.msg}`);
 for (const id of unknownSwitches) console.log(`NOTE "rules" in .negoptim-standards.json names "${id}", which this checker does not have: check the spelling`);
 const extra = [switchedOff && `${switchedOff} switched off`, changed && `${outOfDiff} outside the changed lines`].filter(Boolean).map((s) => `, ${s}`).join('');
-console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length - notes.length} warnings${notes.length ? `, ${notes.length} undecided` : ''}, ${baselined} in baseline, ${excepted} approved exceptions${extra}`);
+console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length - notes.length} warnings${notes.length ? `, ${notes.length} undecided` : ''}, ${baselined} in baseline, ${excepted} approved exceptions${pendingCount ? `, ${pendingCount} pending Tech Lead decision` : ''}${extra}`);
 if (logFile) {
     fs.mkdirSync(path.dirname(path.resolve(logFile)), { recursive: true });
     fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), files: files.length, errors: errors.length, baselined, excepted, switchedOff,

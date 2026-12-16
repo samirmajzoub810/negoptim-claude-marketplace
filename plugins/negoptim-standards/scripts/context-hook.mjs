@@ -68,7 +68,8 @@ try {
     for (const { skill, full } of picks) {
         const text = readSkill(skill);
         // the language rules only: the generic company rules block (same in every skill) is left out to stay under the cap
-        const body = (full ? text : mustRules(text)).replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n');
+        // the file list of "## References" is left out too: Claude sees it when it loads the skill itself
+        const body = (full ? text : mustRules(text)).replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n').replace(/\r?\n## References\r?\n[\s\S]*?(?=\r?\n## |$)/, '\n');
         const block = `### ${skill}${full ? '' : ' (MUST rules)'}\n${body.trim()}\n`;
         if (total + block.length > CAP) break; // never cut a skill in the middle
         parts.push(block);

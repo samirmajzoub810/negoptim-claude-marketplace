@@ -46,5 +46,6 @@ export function runChecker(root, { trigger = 'gate', sessionId = null } = {}) {
     // constructs no decision covers: written to negoptim-undecided-syntax.md, never a reason to block
     try { if (undecidedMod) undecidedMod.logUndecided(root, notes); } catch { /* a log problem must not block work */ }
     log(errors, kept);
-    return { status: errors ? 1 : 0, text: kept.join('\n'), scope, findings, notes, undecided: new Set(notes.map((n) => n.name)).size };
+    return { status: errors ? 1 : 0, text: kept.join('\n'), scope, findings, notes, undecided: new Set(notes.map((n) => n.name)).size,
+        pending: findings.filter((f) => f.msg.includes('pending Tech Lead decision')).length };
 }

@@ -33,7 +33,8 @@ const calledName = (n) => {
 const shownName = (n) => (kind(n) === 'MethodCall' ? kids(n)[0].getText() : n.getText().slice(5).split('(')[0]);
 
 // Returns [{ level, id, line, msg }], or null when the file cannot be parsed.
-export function checkApexTree(raw, file) {
+// checkFls: NegoptimHelper.checkFLS exists in this project (not when negOptim is an installed managed package, where it is not global)
+export function checkApexTree(raw, file, { checkFls = false } = {}) {
     let tree;
     let failed = false;
     try {
@@ -85,7 +86,7 @@ export function checkApexTree(raw, file) {
         if (!isTest && isUserModeQuery(n) && !insideQueryTry(n)) {
             add('ERROR', 'sq-sec', n, 'a USER_MODE query goes inside try { … } catch (QueryException qe) { NegoptimHelper.getInaccessibleFields(qe); }');
         }
-        if (!isTest && !flsExempt && isCheckedDml(n) && !flsCheckedBefore(n)) {
+        if (checkFls && !isTest && !flsExempt && isCheckedDml(n) && !flsCheckedBefore(n)) {
             add('ERROR', 'apx-crud', n, 'check FLS first: if (NegoptimHelper.checkFLS(AccessType.CREATABLE|UPDATABLE|UPSERTABLE, rows)) { Database.… }');
         }
         if (k === 'ClassBody') checkConstructorOrder(n, add);

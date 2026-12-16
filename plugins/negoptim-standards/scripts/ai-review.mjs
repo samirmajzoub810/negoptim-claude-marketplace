@@ -114,6 +114,15 @@ try {
 const baseline = new Set(readJson('.negoptim-baseline.json', []));
 const approved = readJson('.negoptim-exceptions.json', []).filter((e) => e.approvedBy && e.reason);
 const lineText = (file, n) => { try { return fs.readFileSync(file, 'utf8').split('\n')[n - 1]?.trim() || ''; } catch { return ''; } };
+// requests for the Tech Lead ("## <decision id> · <file>" in negoptim-exception-requests.md): shown, never blocking
+const requestsFile = path.join(root, 'negoptim-exception-requests.md');
+const requested = [];
+if (fs.existsSync(requestsFile)) {
+    for (const m of fs.readFileSync(requestsFile, 'utf8').matchAll(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/gm)) {
+        requested.push({ id: m[1], file: m[2].replace(/\\/g, '/').replace(/^\.?\//, '') });
+    }
+}
+const isPending = (f, file) => requested.some((p) => p.id === f.decisionId && (rel(file) === p.file || rel(file).endsWith('/' + p.file)));
 const kept = [], suppressed = [], advisory = [];
 for (const f of review.findings || []) {
     const file = path.resolve(root, f.file);
@@ -123,10 +132,11 @@ for (const f of review.findings || []) {
                 : baseline.has(`${rel(file)}|${f.decisionId}|${lineText(file, f.line)}`) ? 'recorded in the baseline'
                     : approved.some((e) => e.id === f.decisionId && e.file === rel(file)) ? 'approved exception' : null;
     if (reason) suppressed.push({ ...f, suppressedBy: reason });
+    else if (isPending(f, file)) advisory.push({ ...f, fix: `${f.fix} [pending Tech Lead decision, see negoptim-exception-requests.md: does not block]` });
     else (ruleSwitches[f.decisionId] === 'warn' ? advisory : kept).push(f);
 }
 const verdict = kept.length ? 'fail' : 'pass';
-for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix} (rule set to "warn": does not block)`);
+for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix}${/pending Tech Lead decision/.test(f.fix) ? '' : ' (rule set to "warn": does not block)'}`);
 
 const log = path.join(stateDir(root), 'findings.log');
 fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', trigger: process.env.NEGOPTIM_TRIGGER || 'pre', sessionId: process.env.NEGOPTIM_SESSION_ID || null, scope: scope.mode, model: MODEL, seconds, costUsd: cost,
