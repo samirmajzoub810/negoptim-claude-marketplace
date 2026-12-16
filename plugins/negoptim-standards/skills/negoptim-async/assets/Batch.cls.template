@@ -12,7 +12,7 @@ public with sharing class <Name>Batch implements Database.Batchable<SObject>, Da
     public <Name>Batch(String startedFrom, Set<Id> contractIdSet) {
         this.nb = new NegoptimBatch(<Name>Batch.class.getName(), NegoptimBatch.BatchType.Stateful, startedFrom);
         this.query = 'SELECT Id, Contract__c FROM Invoice__c WHERE Id != null';
-        if (contractIdSet != null && contractIdSet.size() > 0) {
+        if (contractIdSet != null && !contractIdSet.isEmpty()) {
             this.query += ' AND Contract__c IN (\'' + String.join(new List<Id>(contractIdSet), '\', \'') + '\')';
         }
         nb.logParameter('query', this.query);

@@ -165,6 +165,7 @@ function checkApex(file, raw) {
     each(/\b(?:public|private|global|protected)\s+(?:static\s+|override\s+|virtual\s+|abstract\s+)*[\w<>,.\s\[\]]+?\s+([A-Za-z_]\w*)\s*\(/, src, (m) => {
         const method = m[1];
         if (method === name || ['if', 'for', 'while', 'switch', 'catch', 'new', 'return'].includes(method)) return;
+        if (isTest && TEST_METHOD_NAME.test(method)) return; // case1_validateInvoice is the approved test method name
         if (/^[A-Z]/.test(method) || method.includes('_')) {
             add('ERROR', 'apx-mname', file, lineOf(src, m.index), `method ${method}: lowerCamelCase starting with a verb`);
         }
@@ -173,7 +174,12 @@ function checkApex(file, raw) {
         }
     });
     each(/for\s*\([^;:)]*:\s*\[\s*SELECT/i, src, (m) => add('ERROR', 'apx-loop', file, lineOf(src, m.index), 'SOQL-for loop is not approved: query into a list first'));
-    each(/\.isEmpty\(\)/, src, (m) => add('WARN', 'apx-null', file, lineOf(src, m.index), 'isEmpty() was not selected by the lead: size() > 0 / != null'));
+    each(/\.size\(\)\s*(?:(?:>|!=|==)\s*0|>=\s*1|<\s*1|<=\s*0)(?!\d)/, src, (m) => add('ERROR', 'apx-null', file, lineOf(src, m.index), 'size() comparisons are not approved: isEmpty() / !isEmpty() (after a != null check when the collection can be null)'));
+    // an exception of another class (Datatable.WrongSObjectFieldException): throw this class's own <Domain>Exception
+    each(/\bthrow\s+new\s+(\w+)\.(\w*Exception)\s*\(/, src, (m) => {
+        if (!/^system$/i.test(m[1]) && m[1] !== name) add('ERROR', 'apx-itype', file, lineOf(src, m.index), `${m[1]}.${m[2]} belongs to another class: throw this class's own <Domain>Exception (public class InvoiceServiceException extends Exception {}) or AuraHandledException at an @AuraEnabled boundary`);
+    });
+    if (isTest) checkTestClass(file, raw, src);
     each(/\bCache\.(Org|Session)\b/, src, (m) => add('ERROR', 'apx-static', file, lineOf(src, m.index), 'Platform Cache is not approved: use a private static map cache'));
     each(/\bFeatureManagement\.checkPermission\b/, src, (m) => add('ERROR', 'apx-perm', file, lineOf(src, m.index), 'FeatureManagement checks are not approved: UserInfo checks or permission-set access'));
     each(/\bUserInfo\.getSessionId\(\)/, src, (m) => add('ERROR', 'apx-session', file, lineOf(src, m.index), 'UserInfo.getSessionId() is not approved: NegoptimHelper.getSessionId()'));
@@ -207,6 +213,22 @@ function checkApex(file, raw) {
     }
 }
 
+// Test classes [apx-tcls, apx-share, apx-testm]: @isTest private class with no sharing keyword; every test method is named
+// case<N>_<camelCase> and has a /** description of the case and the expected result */ right above it.
+const TEST_METHOD_NAME = /^case\d+_[a-z][A-Za-z0-9]*$/;
+function checkTestClass(file, raw, src) {
+    each(/\b(with|without)\s+sharing\b/, src, (m) => add('ERROR', 'apx-share', file, lineOf(src, m.index), 'test classes declare no sharing keyword: @isTest private class <Name>Test'));
+    const decl = /^\s*(?:(public|global|private)\s+)?(?:(?:with|without)\s+sharing\s+)?(?:virtual\s+|abstract\s+)?class\s+\w+/m.exec(src);
+    if (decl && (decl[1] !== 'private' || !/@isTest\s*(?:\([^)]*\))?\s*$/i.test(src.slice(0, decl.index)))) {
+        add('ERROR', 'apx-tcls', file, lineOf(src, decl.index + decl[0].search(/\S/)), 'test classes are declared @isTest private class <Name>Test');
+    }
+    each(/@isTest\s*(?:\([^)]*\))?\s+(?:(?:public|private)\s+)?static\s+void\s+(\w+)\s*\(|\bstatic\s+testMethod\s+void\s+(\w+)\s*\(/i, src, (m) => {
+        const method = m[1] || m[2], line = lineOf(src, m.index);
+        if (!TEST_METHOD_NAME.test(method)) add('ERROR', 'apx-testm', file, line, `test method ${method}: name it case<N>_<camelCase> (case1_validateInvoice)`);
+        if (!raw.slice(0, m.index).trimEnd().endsWith('*/')) add('ERROR', 'apx-testm', file, line, `test method ${method}: put /** <the case and the expected result> **/ right above it`);
+    });
+}
+
 function checkLwcJs(file, raw) {
     const src = stripComments(raw);
     const isProps = path.basename(file) === 'properties.js';
@@ -220,6 +242,13 @@ function checkLwcJs(file, raw) {
     each(/lightning\/messageService/, src, (m) => add('ERROR', 'lwj-event', file, lineOf(src, m.index), 'Lightning Message Service is not approved: CustomEvent or pubsub'));
     each(/LightningModal/, src, (m) => add('ERROR', 'lwh-modal', file, lineOf(src, m.index), 'LightningModal is not approved'));
     each(/@salesforce\/client\/formFactor/, src, (m) => add('ERROR', 'lwj-i18n', file, lineOf(src, m.index), 'formFactor module is not approved'));
+    each(/\bwindow\.open\s*\(/, src, (m) => add('ERROR', 'lwj-global', file, lineOf(src, m.index), "window.open is not approved: create an <a> element (href, target = '_blank'), append it, click() it and remove it"));
+    // packaged schema imports drop the namespace from the variable name: Template_OBJECT, SendEmailWhenPrinting__c
+    each(/\bimport\s+(\w+)\s+from\s+['"]@salesforce\/schema\/([^'"]+)['"]/, src, (m) => {
+        const spaces = m[2].split('.').map((s) => (/^([A-Za-z][A-Za-z0-9]*)__[A-Za-z]\w*__[a-z]+$/.exec(s) || [])[1]).filter(Boolean);
+        if (spaces.some((ns) => m[1].startsWith(`${ns}__`))) add('ERROR', 'lwc-properties', file, lineOf(src, m.index), `import ${m[1]}: leave the package prefix out of the variable name (import Template_OBJECT from '@salesforce/schema/nTemplate__Template__c')`);
+    });
+    checkGetterOrder(file, src);
     each(/^\s*(?:import|export)[^\n]*"[^"\n]*"/m, raw, (m) => add('WARN', 'lwj-fmt', file, lineOf(raw, m.index), 'use single quotes'));
     each(/^ {2}(?! )\S/m, raw, (m) => add('WARN', 'lwj-fmt', file, lineOf(raw, m.index), 'indent with 4 spaces'));
     if (!isProps) {
@@ -233,7 +262,29 @@ function checkLwcJs(file, raw) {
     }
 }
 
+// Getters (and their setters) are written together, right before the first @wire [cx LWC structure].
+function checkGetterOrder(file, src) {
+    const wire = /^[ \t]*@wire\s*\(/m.exec(src);
+    if (!wire) return;
+    const accessor = /^[ \t]*(?:@api\s+)?(?:static\s+)?(?:get|set)\s+\w+\s*\([^)]*\)\s*\{/gm;
+    const blockEnd = (open) => { let d = 0; for (let p = open; p < src.length; p++) { if (src[p] === '{') d++; else if (src[p] === '}' && --d === 0) return p + 1; } return src.length; };
+    const found = [];
+    let m;
+    while ((m = accessor.exec(src))) found.push({ start: m.index, end: blockEnd(m.index + m[0].length - 1) });
+    if (!found.length) return;
+    const after = found.find((a) => a.start > wire.index);
+    if (after) { add('ERROR', 'lwc-getters', file, lineOf(src, after.start + src.slice(after.start).search(/\S/)), 'getters go together right before the first @wire'); return; }
+    // between the first getter and the first @wire there are only getters and setters
+    let p = found[0].start;
+    for (const a of found) {
+        if (src.slice(p, a.start).trim()) break;
+        p = a.end;
+    }
+    if (src.slice(p, wire.index).trim()) add('ERROR', 'lwc-getters', file, lineOf(src, p + src.slice(p).search(/\S/)), 'getters go together right before the first @wire: move this member out of the getters or below the @wire methods');
+}
+
 function checkLwcHtml(file, raw) {
+    each(/<lightning-spinner\b/, raw, (m) => add('ERROR', 'lwc-loading', file, lineOf(raw, m.index), 'use the negOptim loader (negoptim-lwc assets/negoptimLoader.html and .css), not lightning-spinner'));
     each(/\bif:(true|false)=/, raw, (m) => add('ERROR', 'lwh-cond', file, lineOf(raw, m.index), 'use lwc:if / lwc:elseif / lwc:else'));
     each(/\biterator:\w+=/, raw, (m) => add('ERROR', 'lwh-loop', file, lineOf(raw, m.index), 'use for:each'));
     each(/<lightning-datatable\b/, raw, (m) => add('ERROR', 'lwh-base', file, lineOf(raw, m.index), 'lightning-datatable is not approved: <table class="slds-table …"> with for:each'));

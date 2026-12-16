@@ -32,9 +32,9 @@ Approved by the Senior Tech Lead. Ids in brackets are decision ids. "Approved" l
 2. **Naming** [apx-cstyle, apx-cname, apx-itype, apx-mname, apx-mbool]
    - Classes PascalCase, no underscores, no `Nego` prefix on new classes. Only trigger handlers use underscores: `Trg_<Object>_Handler`.
    - Suffix by role: UI controller `…Controller`; use `…Ctrl` **only** when `<Name>Controller` would exceed the 40-character class-name limit. Others: `…Batch`, `…Handler`, `…Invocable`, `…Helper`, `…Queueable`, `…DataSource`, `<Object>Services`, `<Object>Settings`.
-   - Interfaces: plain noun, no `I` prefix. Custom exceptions end with `Exception`.
+   - Interfaces: plain noun, no `I` prefix. Custom exceptions: `<Domain>Exception` (`InvoiceServiceException`), not named after the error; never throw another class's exception (`Datatable.WrongSObjectFieldException`).
    - Methods lowerCamelCase starting with a verb (`get`, `load`, `save`, `check`, `build`, `generate`). Boolean methods and variables start with `is`/`has`/`can`.
-3. **Sharing** [apx-share]: every class declares `with sharing` or `without sharing`. `inherited sharing` is not approved.
+3. **Sharing** [apx-share]: every class declares `with sharing` or `without sharing`, except test classes, which declare none. `inherited sharing` is not approved.
 4. **Labels** [apx-label]: user-facing text (including exception messages shown to users) comes from custom labels via `Label.LBL_Xxx` / `Label.MSG_Xxx`. `System.Label.X` is not approved. Create the label in metadata (see `negoptim-metadata`).
 5. **@AuraEnabled** [apx-aura, apx-aurar]: methods are `static`; `@AuraEnabled(cacheable=true)` for read-only methods used with `@wire`. Return either a wrapper class or a JSON `String` (`JSON.serialize(wrapper)`): both approved.
 6. **Exceptions** [apx-exc]: at an `@AuraEnabled` boundary catch and rethrow as `AuraHandledException`. On `QueryException` call `NegoptimHelper.getInaccessibleFields(qe)` when that method is available. `catch (Exception)`, `catch (DmlException)` and custom `<Domain>Exception` classes are allowed. Never leave a catch block empty.
@@ -42,6 +42,10 @@ Approved by the Senior Tech Lead. Ids in brackets are decision ids. "Approved" l
 8. **Permission checks** [apx-perm]: the approved option is `UserInfo` checks. `FeatureManagement.checkPermission` is not approved; grant access through permission sets (class access) instead of code checks where possible.
 9. **Bulk** [apx-limits]: collect ids in a `Set<Id>`, query once, group in maps. No SOQL or DML inside loops.
 10. **Triggers**: follow `references/triggers.md` exactly (one trigger per object, guard, handler).
+11. **Layout** [apx-ctor]: properties/variables, then all constructors together, then methods.
+12. **Null safety** [apx-null, apx-map]: check a value that can be null before using it: `!= null`, `?.`, `??`, `String.isBlank()`, `x != null && !x.isEmpty()`, `containsKey()` before `get()`.
+13. **`global`** [apx-access]: only after the developer confirms (the gate asks).
+14. **Tests** [apx-tcls, apx-testm, apx-share]: `@isTest private class <Name>Test`, no sharing keyword. Each test method: `/** <case and expected result> **/` right above, then `@isTest static void case1_validateInvoice()` (`case<N>_<camelCase>`). Template: `assets/Test.cls.template`.
 
 ## Approved choices (closed lists)
 
@@ -55,7 +59,7 @@ Approved by the Senior Tech Lead. Ids in brackets are decision ids. "Approved" l
 | Inheritance [apx-oop] | `implements` platform or custom interface, `extends` virtual/abstract, `override` | `System.Callable` |
 | Annotations [apx-ann] | `@TestVisible`, `@TestSetup` | `@NamespaceAccessible`, `@Deprecated` |
 | Conditionals [apx-branch] | `if/else if/else`, ternary, `switch on`, `??` | — |
-| Null checks [apx-null] | `String.isBlank/isNotBlank`, `?.`, `!= null`, `size() > 0`, `== ''` | `isEmpty()` (not selected by the lead) |
+| Null checks [apx-null] | `String.isBlank/isNotBlank`, `isEmpty()` (collections), `?.`, `!= null`, `== ''` | `size() > 0` / `size() == 0` |
 | Loops [apx-loop] | for-each, index `for`, `while` | SOQL-for loop |
 | Collections [apx-coll] | `new List<X>()`, `{ }` literal, `new Map<Id, X>(records)`, copy constructor | — |
 | Map access [apx-map] | `containsKey()` + `get()`, `get() != null` | — |
@@ -84,10 +88,11 @@ No company decision yet. Do not add a new logging framework. Follow the surround
 ## Workflow
 1. Load this skill plus `negoptim-data-access` for any query or DML.
 2. Start from `assets/Controller.cls.template` (UI controller) or `references/triggers.md` (triggers).
-3. Write the test class `<ClassName>Test` next to the class (`@TestSetup` for data, `@TestVisible` seams).
+3. Write the test class `<ClassName>Test` from `assets/Test.cls.template` (MUST rule 14; `@TestVisible` seams).
 4. Run `node <this skill's base directory>/../../scripts/check-standards.mjs <files>` and fix every ERROR.
 
 ## References
 - `references/triggers.md`: trigger + handler pattern with real negOptim example.
 - `references/examples.md`: approved vs not-approved snippets.
 - `assets/Controller.cls.template`: UI controller skeleton.
+- `assets/Test.cls.template`: test class skeleton.

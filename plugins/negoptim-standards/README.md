@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.13.0
+# negoptim-standards (Claude Code plugin) v1.14.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker, and a gate that blocks deployments that break the standard. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -79,6 +79,22 @@ A rule can only catch what someone wrote it for. For Apex, the plugin also notic
 - **What counts as known:** the skills’ text, the project’s own classes and objects, and everything the code already uses, which `init-project.mjs` records once in **`.negoptim-known-syntax.json`**. On negOptim’s 598 Apex files, learning from 90% and checking the rest, about 4% of files would log anything.
 - **To approve a construct:** add its lower-case name to `known` in `.negoptim-known-syntax.json` and add a row to the skill. **To ban it:** add a rule to the checker. Then delete the entry from the log. Claude cannot edit the known-syntax file.
 - It is active only in repositories that have `.negoptim-known-syntax.json`. `"undecidedSyntax": "off"` in `.negoptim-standards.json` switches it off. It does not run when a file cannot be parsed.
+
+## 9. Slash commands
+The checks still run by themselves before every deployment Claude starts and when Claude finishes. These commands add a manual way in, for sessions that never deploy:
+
+| Command | What it does |
+|---|---|
+| `/negoptim-standards:check` | Runs the rule scanner and the AI review on the code changed since the snapshot and writes a numbered report, `negoptim-reports/check-NNN.md`. Every run gets the next number, even when nothing changed, so earlier reports are never overwritten. |
+| `/negoptim-standards:snapshot` | Says whether this session took a new snapshot of the code, kept one from an earlier session (git HEAD had not moved) or took one after a deployment, and what has changed since. |
+| `/negoptim-standards:fix` | Fixes what the last check of this session found, following each proposed replacement, then runs the check again and writes a new report. **It refuses to start when neither the rule scanner nor the AI review has run in this session**: the prerequisite runs before Claude sees the command, so Claude cannot skip it. A check run by the Stop hook counts. |
+
+Each report has a short summary (files and lines checked, counts, the AI review result), a note on whether this session took a new snapshot, and one table by file: new syntax in the changed lines, each violation with its source (scanner or AI review), and the proposed replacement. Undecided constructs are listed but are not offered as fixes. The `negoptim-reports/` folder ignores itself in git.
+
+The commands are user-only (`disable-model-invocation`), so Claude never runs them on its own. A run of the AI review costs about $0.20 to $0.45 and 15 to 60 seconds, from your own Claude usage; a review that already passed for exactly the same code is not asked again.
+
+## 10. Changes that need your confirmation
+When Claude adds `@api` to an LWC JavaScript file, `global` to Apex, or a new `<property>` to an LWC `js-meta.xml`, Claude Code asks you first (Tech Lead rule). In auto or bypass mode the edit is refused and Claude asks you in the chat instead; add it yourself or switch to default mode if you agree.
 
 ## Limits
 - The checker matches text patterns; the AI review covers judgment rules but is an LLM and can miss or over-report. Human review stays for design and business logic.

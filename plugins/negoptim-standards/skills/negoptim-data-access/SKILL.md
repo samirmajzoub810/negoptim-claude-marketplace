@@ -21,8 +21,9 @@ Decision ids in brackets. Closed lists: use only approved options. Load together
 ## MUST rules
 1. **Security mode on every query and DML** [sq-sec, apx-crud]
    - Static SOQL: `WITH USER_MODE`. Dynamic SOQL and `Database.*` DML: `AccessLevel.USER_MODE`.
+   - USER_MODE queries go inside `try { … } catch (QueryException qe) { NegoptimHelper.getInaccessibleFields(qe); }`.
    - `WITH SYSTEM_MODE` / `AccessLevel.SYSTEM_MODE` **only** for system objects that cannot be granted through permission sets (for example `User`, `AsyncApexJob`, `CronTrigger`). Write the reason in a `//` comment.
-   - Before insert/update/upsert in generic, describe-driven code you may also call `NegoptimHelper.checkFLS(AccessType.CREATABLE|UPDATABLE, rows)`.
+   - Outside tests, wrap `Database.insert/update/upsert` in `if (NegoptimHelper.checkFLS(AccessType.CREATABLE|UPDATABLE|UPSERTABLE, rows)) { … }`.
    - Not approved: `WITH SECURITY_ENFORCED`, `Security.stripInaccessible()`.
 2. **DML style** [dml-style]
    - Production classes: `Database.insert(rows)` / `Database.update(rows)` (all-or-none), or `Database.insert(rows, false)` when partial success is wanted.
@@ -51,23 +52,29 @@ Decision ids in brackets. Closed lists: use only approved options. Load together
 ## Examples
 ```apex
 // Approved
-List<Invoice__c> invoiceList = [
-    SELECT Id, Name, Contract__r.Name
-    FROM Invoice__c
-    WHERE Contract__c IN :contractIdSet
-    WITH USER_MODE
-    ORDER BY Name
-];
-Map<Id, Account> accountsByIdMap = new Map<Id, Account>([SELECT Id, Name FROM Account WHERE Id IN :accountIdSet WITH USER_MODE]);
-List<Database.SaveResult> saveResults = Database.update(invoiceList, false, AccessLevel.USER_MODE);
-for (Database.SaveResult item : saveResults) {
-    if (!item.isSuccess()) { /* collect item.getErrors() */ }
+try {
+    List<Invoice__c> invoiceList = [
+        SELECT Id, Name, Contract__r.Name
+        FROM Invoice__c
+        WHERE Contract__c IN :contractIdSet
+        WITH USER_MODE
+        ORDER BY Name
+    ];
+    List<SObject> rows = Database.queryWithBinds(query, new Map<String, Object>{ 'contractIdSet' => contractIdSet }, AccessLevel.USER_MODE);
+} catch (QueryException qe) {
+    NegoptimHelper.getInaccessibleFields(qe);
 }
-List<SObject> rows = Database.queryWithBinds(query, new Map<String, Object>{ 'contractIdSet' => contractIdSet }, AccessLevel.USER_MODE);
+if (NegoptimHelper.checkFLS(AccessType.UPDATABLE, invoicesToUpdate)) {
+    List<Database.SaveResult> saveResults = Database.update(invoicesToUpdate, false, AccessLevel.USER_MODE);
+    for (Database.SaveResult item : saveResults) {
+        if (!item.isSuccess()) { /* collect item.getErrors() */ }
+    }
+}
 
 // Not approved
 Invoice__c inv = [SELECT Id FROM Invoice__c][0];          // [0] index, no security mode
 update invoiceList;                                       // statement DML in production class
+Database.insert(rows, true, AccessLevel.USER_MODE);       // no checkFLS before it
 [SELECT FIELDS(ALL) FROM Invoice__c LIMIT 200];           // FIELDS(ALL)
 ```
 

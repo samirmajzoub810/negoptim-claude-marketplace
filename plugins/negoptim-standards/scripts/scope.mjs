@@ -48,16 +48,36 @@ function snapshotTree(root) {
     }
 }
 
+// True when every HEAD move since `from` was an ordinary commit made here (reflog). A pull, merge, checkout, reset or
+// rebase brings in code that is not the developer's pending work, so it returns false.
+function onlyCommittedSince(root, from) {
+    for (const entry of git(root, ['log', '-g', '--format=%H%x09%gs', 'HEAD', '--']).stdout.split('\n')) {
+        const [hash, subject = ''] = entry.split('\t');
+        if (hash === from) return true;
+        if (!/^commit( \((amend|initial)\))?:/.test(subject)) return false;
+    }
+    return false;
+}
+
 // Called by the SessionStart hook: records what was already there when the session started.
-// An earlier baseline is kept while HEAD has not moved (same branch, nothing committed, pulled or checked out since), so
-// uncommitted work from an earlier session is still checked: closing and reopening Claude Code does not exempt it.
+// An earlier baseline is kept while nothing but local commits happened since, so uncommitted AND committed work from an
+// earlier session is still checked: neither reopening Claude Code nor committing exempts it.
 // force (after a successful deployment) always records a new baseline.
-export function startSession(root, { force = false } = {}) {
+// sessionId and reason are recorded in "events" (the last 20), so /negoptim-standards:snapshot can tell whether the current
+// session took a new snapshot ("new"), kept an earlier one ("kept") or was reset by a deployment ("deploy").
+export function startSession(root, { force = false, sessionId = null, reason = null } = {}) {
     const isGit = inRepo(root);
     const head = isGit ? headOrEmpty(root) : null;
     const prev = readSessionSafe(root);
-    if (!force && prev && prev.git === isGit && (!isGit || (prev.head && prev.head === head && prev.baseline))) return { ...prev, kept: true };
-    const info = { startedAt: new Date().toISOString(), git: isGit, head };
+    const event = (action) => ({ at: new Date().toISOString(), sessionId, action });
+    const events = (prev && Array.isArray(prev.events) ? prev.events : []).slice(-19);
+    if (!force && prev && prev.git === isGit && (!isGit || (prev.head && prev.baseline && (prev.head === head || onlyCommittedSince(root, prev.head))))) {
+        const kept = { ...prev, events: [...events, event('kept')] };
+        stateDir(root);
+        fs.writeFileSync(sessionFile(root), JSON.stringify(kept, null, 1));
+        return { ...kept, kept: true };
+    }
+    const info = { startedAt: new Date().toISOString(), git: isGit, head, events: [...events, event(reason || 'new')] };
     if (info.git) {
         const tree = snapshotTree(root);
         info.baseline = tree || headOrEmpty(root);

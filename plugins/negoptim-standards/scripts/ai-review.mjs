@@ -129,7 +129,7 @@ const verdict = kept.length ? 'fail' : 'pass';
 for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line} ${f.problem} -> ${f.fix} (rule set to "warn": does not block)`);
 
 const log = path.join(stateDir(root), 'findings.log');
-fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', scope: scope.mode, model: MODEL, seconds, costUsd: cost,
+fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', trigger: process.env.NEGOPTIM_TRIGGER || 'pre', sessionId: process.env.NEGOPTIM_SESSION_ID || null, scope: scope.mode, model: MODEL, seconds, costUsd: cost,
     audit: rel(auditFile), files: pending.map(rel), verdict, findings: kept, advisory, suppressed, checkerFindings: checkerFindings.length }) + '\n');
 if (verdict === 'pass') {
     for (const f of targets) reviewed[rel(f)] = signature(f);

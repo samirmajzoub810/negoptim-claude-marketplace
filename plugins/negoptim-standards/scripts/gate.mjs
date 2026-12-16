@@ -5,50 +5,26 @@
 // pre:   before a deploy command or an edit of the gate's own files. stop: before Claude finishes.
 // Existing code is never checked or reported: only lines added or modified in this session are in scope.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startSession, computeScope, inScope } from './scope.mjs';
-import { findRoot, readConfig, stateDir } from './project.mjs';
-const undecidedMod = await import(new URL('./undecided.mjs', import.meta.url)).catch(() => null);
+import { startSession } from './scope.mjs';
+import { findRoot, readConfig } from './project.mjs';
+import { runChecker } from './checks.mjs';
 
 const mode = process.argv[2];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const block = (msg) => { process.stderr.write(msg + '\n'); process.exit(2); };
-const FINDING = /^(ERROR|WARN|INFO) \[([\w-]+)\] (.+?):(\d+) (.*)$/;
 
-function packageDirs(root) {
-    const project = path.join(root, 'sfdx-project.json');
-    return fs.existsSync(project) ? JSON.parse(fs.readFileSync(project, 'utf8')).packageDirectories.map((p) => p.path) : ['force-app'];
-}
+const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const isReviewerDir = (dir) => path.basename(real(dir)).startsWith('negoptim-review-') && real(path.dirname(real(dir))) === real(os.tmpdir());
 
-// Checks only the code changed in this session. Returns { status: 0 pass | 1 errors | 3 could not check, text, scope }.
-function check(root) {
-    const scope = computeScope(root, packageDirs(root));
-    if (scope.mode === 'none') return { status: 3, text: scope.note, scope };
-    const targets = [...scope.files.keys()];
-    if (!targets.length) return { status: 0, text: '', scope };
-    const r = spawnSync(process.execPath, [path.join(here, 'check-standards.mjs'), '--root', root, ...targets], { encoding: 'utf8', maxBuffer: 20e6 });
-    if (!(r.stdout || '').includes('files checked')) return { status: 3, text: (r.stderr || r.stdout || 'checker failed').slice(-1500), scope };
-    const kept = [], notes = [];
-    let errors = 0;
-    for (const line of r.stdout.split('\n')) {
-        const m = FINDING.exec(line.trim());
-        if (!m || !inScope(scope.files, m[3], Number(m[4]))) continue;
-        if (m[1] === 'INFO') {
-            const d = /^(.+?) \((.+?)\): /.exec(m[5]);
-            if (d) notes.push({ name: d[1], kind: d[2], file: path.relative(root, path.resolve(root, m[3])), line: Number(m[4]) });
-            continue;
-        }
-        if (m[1] === 'ERROR') errors++;
-        kept.push(line.trim());
-    }
-    // constructs no decision covers: written to negoptim-undecided-syntax.md, never a reason to block
-    try { if (undecidedMod) undecidedMod.logUndecided(root, notes); } catch { /* a log problem must not block work */ }
-    const log = path.join(stateDir(root), 'findings.log');
-    fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'checker', scope: scope.mode, errors, findings: kept }) + '\n');
-    return { status: errors ? 1 : 0, text: kept.join('\n'), scope, undecided: new Set(notes.map((n) => n.name)).size };
-}
+// Variables that would switch the gate off or replace the reviewer. They are refused in any Claude Code settings file.
+const GATE_ENV = /NEGOPTIM_(REVIEWER|CLAUDE_BIN)/;
+const settingsWithGateEnv = (root) => [path.join(root, '.claude'), path.join(os.homedir(), '.claude')]
+    .flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => path.join(d, f)))
+    .find((f) => { try { return GATE_ENV.test(fs.readFileSync(f, 'utf8')); } catch { return false; } });
 
 const HELP = 'Fix each ERROR at its line, using the approved alternative it names, then retry. Fix only the listed lines, which are the code this session changed: '
     + 'do not change other code, and do not fix existing problems elsewhere. If an unapproved construct is the only valid option, do NOT use it silently: '
@@ -86,9 +62,38 @@ const askApproval = (cmd, permissionMode, undecided = 0) => {
     process.exit(0);
 };
 
+// Public API and component settings need the developer's confirmation (Tech Lead rule): an edit that adds @api to an LWC
+// JavaScript file, global to Apex, or a <property> to an LWC js-meta.xml asks the developer first. In modes that would not
+// show the question, the edit is refused and Claude must ask in the chat.
+const PUBLIC_API = [
+    [/[\\/]lwc[\\/][^\\/]+[\\/][^\\/]+\.js$/i, /@api\b/g, '@api'],
+    [/\.(cls|trigger)$/i, /\bglobal\b/gi, 'global'],
+    [/[\\/]lwc[\\/][^\\/]+[\\/][^\\/]+\.js-meta\.xml$/i, /<property\b/g, 'a new <property>']
+];
+const codeOnly = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').replace(/<!--[\s\S]*?-->/g, '');
+const count = (re, text) => (codeOnly(text).match(re) || []).length;
+function confirmPublicApi(t, permissionMode) {
+    const file = t.file_path || '';
+    const rule = PUBLIC_API.find(([p]) => p.test(file) && !/__tests__|\.test\.js$/.test(file));
+    if (!rule) return;
+    const [, re, what] = rule;
+    let before = '', after = '';
+    if (t.content !== undefined) { try { before = fs.readFileSync(file, 'utf8'); } catch { /* new file */ } after = t.content; }
+    else for (const e of [t, ...(t.edits || [])]) { before += `${e.old_string || ''}\n`; after += `${e.new_string || ''}\n`; }
+    if (count(re, after) <= count(re, before)) return;
+    const prompts = !permissionMode || PROMPTING_MODES.has(permissionMode);
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: prompts ? 'ask' : 'deny',
+        permissionDecisionReason: prompts
+            ? `negOptim: this edit adds ${what} to ${path.basename(file)}. The standard needs your confirmation for that. Approve only if you want it.`
+            : `negOptim: this edit adds ${what} to ${path.basename(file)}, which needs the developer's confirmation. Do not add it on your own and do not work around this: ask the developer in the chat. If they confirm, they add it themselves or switch to a mode that asks (default or acceptEdits) so you can retry; otherwise write the code without it.` } }));
+    process.exit(0);
+}
+
 try {
-    if (process.env.NEGOPTIM_REVIEWER) process.exit(0); // the AI reviewer's own session is never gated
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+    // The AI reviewer's own session is never gated. The variable alone is not enough (a settings "env" entry could set it
+    // for a normal session): the session must also run in the temporary folder ai-review.mjs creates.
+    if (process.env.NEGOPTIM_REVIEWER && isReviewerDir(input.cwd || process.cwd())) process.exit(0);
     const rawCmd = (input.tool_input || {}).command || '';
     const cmd = normalize(rawCmd);
     const orgWrite = mode === 'pre' && ['Bash', 'PowerShell'].includes(input.tool_name) && ORG_WRITE.test(cmd) && !isValidation(cmd);
@@ -108,13 +113,19 @@ try {
             try { before = fs.readFileSync(t.file_path, 'utf8'); } catch { /* new file */ }
             const keepsPlugin = (text) => /"negoptim-standards@negoptim"\s*:\s*true/.test(text);
             const disables = /negoptim|disableAllHooks|allowManagedHooksOnly/i.test(touched)
-                || /disableAllHooks/.test(t.content || '')
+                || /disableAllHooks/.test(t.content || '') || GATE_ENV.test(t.content || '')
                 || (t.content !== undefined && keepsPlugin(before) && !keepsPlugin(t.content));
             if (disables) block('negOptim gate: only a person can turn off the negOptim plugin or Claude Code hooks. Ask the developer; the Tech Lead decides per project with "enabled": false in .negoptim-standards.json.');
         }
         if (/\bclaude\s+plugin\s+(disable|uninstall|remove|rm)\b[^|;&\n]*negoptim|\bclaude\s+plugin\s+marketplace\s+(remove|rm)\s+negoptim\b/i.test(cmd)) {
             block('negOptim gate: only a person can turn off or remove the negOptim plugin.');
         }
+        // The same protection for shell commands: reading Claude Code settings is fine, writing them is not. This reads the
+        // command text, so it stops ordinary attempts only; managed settings are the complete control.
+        const namesSettings = /\.claude\b/i.test(cmd) && /\bsettings(\.local)?\.json\b/i.test(cmd);
+        const redirectsToSettings = /(^|[^\d&>])>>?\s*\S*settings(\.local)?\.json/i.test(cmd);
+        const changes = /(\btee\b|sed\s+(-\S+\s+)*-[a-z]*i|perl\s+-\S*i|\b(rm|mv|cp|del|copy|move|truncate|ren)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content|New-Item|writeFile|write_text|json\.dump|unlink|WriteAll(Text|Lines))/i;
+        if (namesSettings && (redirectsToSettings || changes.test(cmd))) block('negOptim gate: Claude Code settings can only be changed by a person through the shell.');
         // Reading the gate's files is fine; changing them, or running the gate's own scripts, is not. A redirection counts
         // as a write only when it targets a gate file (2>/dev/null next to "cat .negoptim-standards.json" is fine).
         const gateFiles = /\.negoptim(-(standards|exceptions|baseline|known-syntax)\.json|[\\/]|(?=[\s;|&)]|$))/;
@@ -128,7 +139,7 @@ try {
     if (mode === 'start') {
         // Keeps the baseline of an earlier session while the branch has not moved, so work spread over several sessions
         // is still checked before it is deployed. Tells Claude that the gate is on and how to check its own changes.
-        const s = startSession(root);
+        const s = startSession(root, { sessionId: input.session_id || null });
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:
             `negOptim standards gate is on in this project. Code changed since ${s.startedAt} (${s.kept ? 'an earlier session on this branch' : 'this session'}) `
             + 'is checked before every deployment (pattern checker, then an AI review) and when you finish. Existing code is not checked. '
@@ -145,21 +156,32 @@ try {
         const succeeded = /Status:\s*Succeeded|Deployed Source|"success":\s*true/.test(out);
         const notReal = /Dry-run|"checkOnly":\s*true|Status:\s*Failed|Component Failures|Failing:\s*[1-9]|"success":\s*false/i.test(out);
         if (res.interrupted || !succeeded || notReal) process.exit(0);
-        startSession(root, { force: true });
+        // The deployment may have covered only some files. A new baseline would exempt all of them, so it is recorded only
+        // when everything pending still passes the checker.
+        if (runChecker(root, { trigger: 'post', sessionId: input.session_id || null }).status !== 0) {
+            process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
+                additionalContext: 'negOptim: the deployment succeeded, but some changed code does not pass the checker, so the baseline was kept and that code is still checked.' } }));
+            process.exit(0);
+        }
+        startSession(root, { force: true, sessionId: input.session_id || null, reason: 'deploy' });
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
             additionalContext: 'negOptim: the deployment succeeded, so a new baseline was recorded. From now on only changes made after this deployment are checked.' } }));
         process.exit(0);
     }
     if (mode === 'pre') {
+        if (['Edit', 'Write', 'MultiEdit'].includes(input.tool_name)) confirmPublicApi(t, input.permission_mode);
         if (!['Bash', 'PowerShell'].includes(input.tool_name)) process.exit(0);
         if (!isDeployCmd(cmd)) { if (orgWrite) askApproval(rawCmd, input.permission_mode); process.exit(0); }
-        const r = check(root);
+        const envFile = settingsWithGateEnv(root);
+        if (envFile) block(`negOptim gate: ${envFile} sets a NEGOPTIM_REVIEWER or NEGOPTIM_CLAUDE_BIN variable, which would bypass the checks, so the deployment is blocked. Ask the developer to remove it.`);
+        const r = runChecker(root, { trigger: 'pre', sessionId: input.session_id || null });
         if (r.status === 3) block(`negOptim gate could not check this session's changes, so the deployment is blocked.\n${r.text}`);
         if (r.status === 1) block(`negOptim gate BLOCKED this deployment. Only code changed in this session is checked.\n${r.text}\n${HELP}`);
         const cfg = readConfig(root);
         const ai = cfg.aiReview || 'required';
         if (ai !== 'off') {
-            const a = spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6 });
+            const a = spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6,
+                env: { ...process.env, NEGOPTIM_SESSION_ID: input.session_id || '', NEGOPTIM_TRIGGER: 'pre' } });
             if (a.status === 1) block(`negOptim AI review BLOCKED this deployment. Only code changed in this session is reviewed.\n${a.stdout.slice(-6000)}\n${HELP}`);
             if (a.status !== 0 && ai === 'required') block(`negOptim gate: the AI review could not run, so the deployment is blocked.\n${(a.stdout || a.stderr || a.error?.message || '').slice(-1500)}\nAsk the user to check that the claude CLI is logged in, or to set "aiReview": "advisory" in .negoptim-standards.json (Tech Lead decision).`);
         }
@@ -168,7 +190,7 @@ try {
     }
     if (mode === 'stop') {
         if (input.stop_hook_active) process.exit(0); // one forced retry, then hand over to the person
-        const r = check(root);
+        const r = runChecker(root, { trigger: 'stop', sessionId: input.session_id || null });
         if (r.status === 3) block(`negOptim gate could not check this session's changes.\n${r.text}`);
         if (r.status === 1) block(`negOptim standards are not met yet for this session's changes.\n${r.text}\n${HELP}`);
         process.exit(0);

@@ -1,0 +1,10 @@
+---
+description: Run the negOptim checks now (rule scanner and AI review) on the code changed since the snapshot, and write a numbered report.
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs":*)
+disable-model-invocation: true
+---
+Run this command with the Bash tool, with a timeout of 600000 ms (the AI review can take a few minutes):
+
+node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs" check --session "${CLAUDE_SESSION_ID}"
+
+Then tell the user, in at most five lines, the report file path and the summary it printed. Do not fix anything and do not change any file: the user decides that with /negoptim-standards:fix.

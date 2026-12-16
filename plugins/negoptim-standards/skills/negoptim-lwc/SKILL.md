@@ -32,14 +32,25 @@ invoiceManager/
 - Component name: lowerCamelCase **derived from its Apex controller**: `InvoiceManagerController` → `invoiceManager`.
 - `properties.js` imports and exports every label, schema import, static resource and constant. The component imports them: `import { labels, API_NAMES, RESOURCES, PAGE_SIZE } from './properties';`. Child components may have their own `properties.js`.
 - Label object is named `labels` (camelCase); each key is the label import `LBL_Xxx` / `MSG_Xxx`.
-- Schema imports: object `<ObjectApiName>_OBJECT` (`import Invoice_OBJECT from '@salesforce/schema/Invoice__c';`); field = field API name (`import FiscalYear__c from '@salesforce/schema/Invoice__c.FiscalYear__c';`); on a name clash `<Object>_<Field>` (`Invoice_Name`).
+- Schema imports: object `<ObjectApiName>_OBJECT` (`import Invoice_OBJECT from '@salesforce/schema/Invoice__c';`); field = field API name (`import FiscalYear__c from '@salesforce/schema/Invoice__c.FiscalYear__c';`); on a name clash `<Object>_<Field>` (`Invoice_Name`). Packaged schema: leave the namespace out of the variable name: `import Template_OBJECT from '@salesforce/schema/nTemplate__Template__c';`, `import SendEmailWhenPrinting__c from '@salesforce/schema/nTemplate__Template__c.nTemplate__SendEmailWhenPrinting__c';`.
 - Full template: `assets/properties.js.template`.
 
 ### 2. No hard-coded user text [lwh-text, lwj-name]
 Every visible string (titles, button labels, column labels, messages, empty states, alternative text) is a custom label used as `{labels.LBL_Xxx}` in HTML or `labels.LBL_Xxx` in JS. Before creating a label, look for an existing one with the same meaning and reuse it; every label needs a French translation. Follow the label workflow in `negoptim-metadata`.
 
 ### 3. Loading state [cx LWC Loading, lwj-state]
-The loading flag is named `isLoading`: `@track isLoading = true;` while data loads; show `<lightning-spinner>` with `lwc:if={isLoading}`.
+The loading flag is named `isLoading`: `@track isLoading = true;` while data loads. Show the negOptim loader (full CSS in `assets/negoptimLoader.css`); `<lightning-spinner>` and home-made spinners are not approved:
+```html
+<template lwc:if={isLoading}>
+    <div class="slds-spinner_container greyBg">
+        <div class="loader slds-spinner_container slds-align_absolute-center"></div>
+    </div>
+</template>
+```
+```css
+.loader { position: absolute; width: 50px; height: 50px; border-radius: 50%; background: linear-gradient(0.4turn, rgb(210 215 48), rgb(12 180 186), rgb(255, 255, 255)); animation: animate 1.2s linear infinite; }
+.loader:after { content: ''; position: absolute; top: 10px; left: 10px; right: 10px; bottom: 10px; background: #f1f1f1; border-radius: 50%; }
+```
 
 ### 4. Calling Apex [lwj-async, lwj-wirefn, lwj-adapters]
 - Start-up sequence: `connectedCallback()` calls `this.initData()`. `initData()` calls the Apex `initData` (settings, options, metadata) with `.then(...)`, then calls `this.loadData()` for the rows. Template: `assets/component.js.template`.
@@ -47,8 +58,12 @@ The loading flag is named `isLoading`: `@track isLoading = true;` while data loa
 - `@wire` is approved (wired property or wired function). Wired functions are named `get<Object><What>` (`getInvoiceRecord`, `getInvoiceObjectInfo`). When a component uses wires and `initData`, all wires must have returned before `initData()` runs.
 - LDS adapters approved: `getRecord`, `getObjectInfo`, `getPicklistValues`, `CurrentPageReference`. Not approved: GraphQL wire, `refreshApex()`.
 - Apex returning a JSON `String` is parsed with `JSON.parse(result)`.
+- Waiting for a batch to finish: `checkCompletedBatches(this, batchId, false).then(…).catch(…)` imported from `c/appHelper`. Do not write your own polling.
+- Class layout: getters (and setters) together, right before the first `@wire`.
 
 ### 5. Errors and messages [lwj-err]
+Check a value for null before using it (`if (contact != null)`, `?.`, `??`).
+
 Show errors and confirmations with `showNotification(this, title, message, variant)` imported from `c/appHelper`, or `LightningConfirm` / `LightningAlert` for dialogs. Not approved: `ShowToastEvent`, `lightning/toast`, `console.log`.
 ```js
 import { showNotification } from 'c/appHelper';
@@ -68,6 +83,7 @@ import { showNotification } from 'c/appHelper';
 | Classes [lwh-class] | static classes, class getters, `data-id`, `data-*` | — |
 | Dynamic [lwh-dyn] | `lightning-formatted-rich-text`, `lwc:is`, `lwc:spread` | `innerHTML`, `lwc:dom="manual"`, light DOM |
 | Forms [lwh-form] | `lightning-record-edit-form`, `lightning-input`/`combobox`, `lightning-formatted-*` | — |
+| Amounts, percentages | `<lightning-formatted-number value={amount} format-style="currency" currency-code={currencyCode}>`; `format-style="percent"` | the bare number, a typed `$` / `%` |
 | Dialogs [lwh-modal] | `LightningConfirm` / `LightningAlert`, SLDS modal markup | `LightningModal` |
 
 ### 7. JavaScript [lwj-*]
@@ -81,14 +97,14 @@ import { showNotification } from 'c/appHelper';
 | Loops [lwj-iter] | `forEach` (preferred), `for…of`, `map`, `filter`, `find`, `reduce`, `for`, `for…in` | — |
 | Copies [lwj-copy] | spread `{ ...x }` (preferred), `JSON.parse(JSON.stringify())`, `Object.assign`, `structuredClone` | — |
 | State [lwj-state] | plain fields, `@track`, `@api` | — |
-| Public API [lwj-api] | `@api` property, method, getter/setter | — |
+| Public API [lwj-api] | `@api` property, method, getter/setter, and new `<property>` in js-meta.xml: **only after the developer confirms** (the gate asks) | adding them on your own |
 | Lifecycle [lwj-life] | `connectedCallback`, `renderedCallback` (with or without guard), `disconnectedCallback` | — |
 | Events [lwj-event] | `CustomEvent`, pubsub | Lightning Message Service, `bubbles`/`composed` |
 | DOM [lwj-dom] | `this.template.querySelector(All)`, `lwc:ref` | — |
 | Navigation [lwj-nav] | `NavigationMixin` with `standard__recordPage`/`objectPage`/`webPage` | — |
 | Modules [lwj-i18n, lwj-modules] | `@salesforce/schema`, `@salesforce/i18n`, `@salesforce/customPermission`, `lightning/flowSupport`, `RefreshEvent` | `@salesforce/client/formFactor`, `CloseActionScreenEvent` |
 | Resources [lwj-res] | `loadScript`/`loadStyle` | ES module import of libraries |
-| Browser [lwj-global] | `setTimeout/setInterval`, `window/document`, storage, `fetch` | — |
+| Browser [lwj-global] | `setTimeout/setInterval`, `window/document`, storage, `fetch`; open a link with a created `<a>` element (`href`, `target = '_blank'`, `click()`, remove) | `window.open` |
 | Language [lwj-ts] | JavaScript | TypeScript |
 | Naming [lwj-name] | `handleXxx` event handlers, `UPPER_CASE` constants, `LBL_` label imports | `onXxx` handlers |
 | Format [lwj-fmt] | 4-space indent, single quotes | 2 spaces, double quotes |

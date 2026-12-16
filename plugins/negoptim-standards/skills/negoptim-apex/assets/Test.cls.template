@@ -1,0 +1,28 @@
+/**
+ * @author ULiT
+ * @date DD-MM-YYYY
+ * @description Unit test class to test all cases of <ClassName>
+ **/
+@isTest
+private class <ClassName>Test {
+    private static Integer year;
+    private static BusinessUnit__c region;
+
+    static void init() {
+        year = System.today().year();
+        // Create Region
+        region = TestDataFactory.createBusinessUnitRegion(true, 'EU');
+    }
+
+    /**
+     * <The case being tested and the expected result>
+     **/
+    @isTest
+    static void case1_validateInvoice() {
+        init();
+        Test.startTest();
+        // call the code under test
+        Test.stopTest();
+        // Assert.areEqual(expected, actual, '<what is expected>');
+    }
+}
