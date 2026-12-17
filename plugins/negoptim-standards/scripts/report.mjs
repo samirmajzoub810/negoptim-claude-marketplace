@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Behind the plugin's slash commands. Usage: node report.mjs <check | snapshot | fix-ready> [--session <id>] [--root <dir>]
-//   check      run the rule scanner and the AI review on the code changed since the snapshot, then write a numbered
-//              report in negoptim-review/reports/ and a row in negoptim-review/INDEX.md (a new report on every run)
+//   check      run the rule scanner and the AI review on the code changed since the snapshot; results in the chat
+//   audit      by hand only: check whole files under the given folders (existing code included) and write negoptim-review/AUDIT.md;
+//              the AI review runs when a folder or file is named or with --ai (a whole-project AI review can be expensive)
 //   snapshot   say whether this session took a new snapshot of the code, and what has changed since
 //   fix-ready  list what the last check of this session found; exits 1 (which stops /negoptim-standards:fix) when
 //              neither the scanner nor the AI review has run in this session yet
@@ -13,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { findRoot, readConfig, stateDir } from './project.mjs';
 import { readSession, changedRanges } from './scope.mjs';
 import { runChecker, FINDING } from './checks.mjs';
-import { writeReport, aiResult } from './review-files.mjs';
+import { writeAudit, aiResult } from './review-files.mjs';
+import { packageDirs as packageDirsOf } from './checks.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -27,7 +29,7 @@ const short = (id) => (id ? String(id).slice(0, 8) : 'unknown');
 const projectPath = (f) => path.relative(root || '.', path.resolve(root || '.', String(f))).replace(/\\/g, '/');
 const time = (iso) => (iso ? iso.replace('T', ' ').slice(0, 16) + ' UTC' : 'unknown time');
 
-if (!['check', 'snapshot', 'fix-ready'].includes(mode)) { console.log('usage: node report.mjs <check | snapshot | fix-ready> [--session <id>] [--root <dir>]'); process.exit(0); }
+if (!['check', 'snapshot', 'fix-ready', 'audit'].includes(mode)) { console.log('usage: node report.mjs <check | audit [paths] [--ai] | snapshot | fix-ready> [--session <id>] [--root <dir>]'); process.exit(0); }
 if (!root) {
     console.log('negOptim is not active in this folder: there is no sfdx-project.json, or .negoptim-standards.json says "enabled": false.');
     process.exit(mode === 'fix-ready' ? 1 : 0);
@@ -100,20 +102,39 @@ if (mode === 'fix-ready') {
     process.exit(0);
 }
 
-// ---- check: scanner + AI review + numbered report in negoptim-review/reports/ ----
-function countLines(f) { try { return fs.readFileSync(f, 'utf8').split('\n').length; } catch { return 0; } }
+// ---- check (changed code) and audit (whole files, by hand): results in the chat; audit also writes AUDIT.md ----
 const started = new Date().toISOString();
 const cfg = (() => { try { return readConfig(root); } catch { return {}; } })();
-const r = runChecker(root, { trigger: opt('--from') === 'fix' ? 'fix' : 'manual', sessionId });
-const a = cfg.aiReview !== 'off' && r.status !== 3
-    ? spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 540000, maxBuffer: 20e6,
-        env: { ...process.env, NEGOPTIM_SESSION_ID: sessionId || '', NEGOPTIM_TRIGGER: 'manual' } })
+const lastAuditFile = path.join(stateDir(root), 'last-audit.json');
+// /fix re-checks what the last check covered: the audit's paths when the last check was an audit
+const VALUED = ['--session', '--root', '--from'];
+let auditPaths = mode === 'audit' ? argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !VALUED.includes(all[i])&& !VALUED.includes(all[i - 1] || '')) : null;
+if (mode === 'audit' && !auditPaths.length) auditPaths = packageDirsOf(root);
+if (mode === 'check' && opt('--from') === 'fix' && fs.existsSync(lastAuditFile)) {
+    const last = JSON.parse(fs.readFileSync(lastAuditFile, 'utf8'));
+    if (last.sessionId === sessionId) auditPaths = last.paths;
+}
+const withAi = mode === 'check' || argv.includes('--ai') || (auditPaths && auditPaths.length && !auditPaths.every((t) => packageDirsOf(root).includes(t)));
+const trigger = auditPaths ? 'audit' : opt('--from') === 'fix' ? 'fix' : 'manual';
+const r = runChecker(root, { trigger, sessionId, paths: auditPaths });
+const a = withAi && cfg.aiReview !== 'off' && r.status !== 3
+    ? spawnSync(process.execPath, [path.join(here, 'ai-review.mjs'), root], { encoding: 'utf8', timeout: 900000, maxBuffer: 50e6,
+        env: { ...process.env, NEGOPTIM_SESSION_ID: sessionId || '', NEGOPTIM_TRIGGER: trigger, ...(auditPaths ? { NEGOPTIM_AUDIT_PATHS: JSON.stringify(auditPaths) } : {}) } })
     : null;
-const ai = aiResult(root, a, started, cfg);
-const aiEntry = logEntries().reverse().find((e) => e.source === 'ai-review' && e.at >= started);
-const rep = writeReport(root, { trigger: opt('--from') === 'fix' ? 'fix' : 'manual', sessionId, r, ai, started,
-    newUndecided: (r.newUndecided || 0) + (aiEntry?.newUndecided || 0), snapshotLine: snapshotStatus().lines[0] });
-console.log(`Report: ${rep.relPath}`);
-console.log(`Rule scanner: ${r.status === 3 ? 'could not run' : `${r.findings.filter((x) => x.level === 'ERROR').length} error(s)`}. AI review: ${ai.text}.`);
-console.log(`negOptim ${rep.line}`);
+const ai = withAi ? aiResult(root, a, started, cfg) : { status: 'off', text: 'not run (add --ai, or name a folder or file)', findings: [] };
+const errors = r.findings.filter((x) => x.level === 'ERROR');
+const files = [...(r.scope?.files?.keys() || [])];
+console.log(`${auditPaths ? `Audit of ${auditPaths.join(', ')}` : 'Check of the code changed since the snapshot'}: ${files.length} file(s).`);
+console.log(`Rule scanner: ${r.status === 3 ? `could not run: ${r.text}` : `${errors.length} error(s), ${r.findings.length - errors.length} warning(s)`}. AI review: ${ai.text}.`);
+const items = [...r.findings.map((x) => `${x.level} [${x.id}] ${path.relative(root, path.resolve(root, x.file)).replace(/\\/g, '/')}:${x.line} ${x.msg}`),
+    ...ai.findings.map((x) => `${x.pending ? 'WARN' : 'ERROR'} [${x.decisionId}] ${projectPath(x.file)}:${x.line} (AI review) ${x.problem} -> ${x.fix}`)];
+items.slice(0, 60).forEach((t) => console.log(t));
+if (items.length > 60) console.log(`… and ${items.length - 60} more.`);
+if (auditPaths) {
+    const out = writeAudit(root, { r, ai, started, targets: auditPaths });
+    fs.writeFileSync(lastAuditFile, JSON.stringify({ sessionId, paths: auditPaths, at: started }));
+    console.log(`Audit written to ${out.relPath}. Fix what it lists with /negoptim-standards:fix.`);
+} else {
+    console.log(items.length ? 'Fix with /negoptim-standards:fix. The review file negoptim-review/REVIEW.md is written at the check before a deployment.' : 'Nothing to fix.');
+}
 process.exit(0);

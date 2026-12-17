@@ -50,13 +50,16 @@ function snapshotTree(root) {
 
 // True when every HEAD move since `from` was an ordinary commit made here (reflog). A pull, merge, checkout, reset or
 // rebase brings in code that is not the developer's pending work, so it returns false.
+// A snapshot taken before the repository's first commit has no HEAD (EMPTY_TREE): then the whole reflog, down to the
+// initial commit, must be ordinary commits.
 function onlyCommittedSince(root, from) {
-    for (const entry of git(root, ['log', '-g', '--format=%H%x09%gs', 'HEAD', '--']).stdout.split('\n')) {
+    const entries = git(root, ['log', '-g', '--format=%H%x09%gs', 'HEAD', '--']).stdout.split('\n').filter(Boolean);
+    for (const entry of entries) {
         const [hash, subject = ''] = entry.split('\t');
         if (hash === from) return true;
         if (!/^commit( \((amend|initial)\))?:/.test(subject)) return false;
     }
-    return false;
+    return from === EMPTY_TREE && entries.length > 0;
 }
 
 // Called by the SessionStart hook: records what was already there when the session started.

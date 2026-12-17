@@ -19,14 +19,27 @@ export function packageDirs(root) {
 // Returns { status: 0 pass | 1 errors | 3 could not check, text, scope, undecided, findings, notes }.
 // findings: [{ level, id, file, line, msg }] on changed lines (ERROR and WARN); notes: undecided constructs (INFO).
 // Every run is appended to .negoptim/findings.log with the trigger (stop, pre, manual) and the session id.
-export function runChecker(root, { trigger = 'gate', sessionId = null } = {}) {
-    const scope = computeScope(root, packageDirs(root));
+// Every file under the given files or folders (audit), skipping hidden folders and node_modules.
+export function expandPaths(root, paths) {
+    const out = [];
+    const walk = (p) => {
+        if (!fs.existsSync(p)) return;
+        if (fs.statSync(p).isDirectory()) { for (const f of fs.readdirSync(p)) if (!f.startsWith('.') && f !== 'node_modules') walk(path.join(p, f)); }
+        else out.push(p);
+    };
+    for (const t of paths) walk(path.resolve(root, t));
+    return out;
+}
+
+// paths (audit only): check these files or folders whole, instead of the lines changed since the snapshot.
+export function runChecker(root, { trigger = 'gate', sessionId = null, paths = null } = {}) {
+    const scope = paths ? { mode: 'audit', files: new Map(expandPaths(root, paths).map((f) => [f, 'all'])), note: '' } : computeScope(root, packageDirs(root));
     if (scope.mode === 'none') return { status: 3, text: scope.note, scope, findings: [], notes: [], undecided: 0 };
     const targets = [...scope.files.keys()];
     const log = (errors, kept) => fs.appendFileSync(path.join(stateDir(root), 'findings.log'),
         JSON.stringify({ at: new Date().toISOString(), source: 'checker', trigger, sessionId, scope: scope.mode, errors, findings: kept }) + '\n');
     if (!targets.length) { log(0, []); return { status: 0, text: '', scope, findings: [], notes: [], undecided: 0 }; }
-    const r = spawnSync(process.execPath, [path.join(here, 'check-standards.mjs'), '--root', root, ...targets], { encoding: 'utf8', maxBuffer: 20e6 });
+    const r = spawnSync(process.execPath, [path.join(here, 'check-standards.mjs'), '--root', root, ...(paths ? paths.map((t) => path.resolve(root, t)) : targets)], { encoding: 'utf8', maxBuffer: 200e6 });
     if (!(r.stdout || '').includes('files checked')) return { status: 3, text: (r.stderr || r.stdout || 'checker failed').slice(-1500), scope, findings: [], notes: [], undecided: 0 };
     const kept = [], notes = [], findings = [];
     let errors = 0;

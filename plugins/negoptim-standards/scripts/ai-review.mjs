@@ -13,7 +13,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { computeScope, inScope, changedRanges } from './scope.mjs';
 import { stateDir } from './project.mjs';
-import { REVIEW_DIR, pendingCases, isPendingFor, addUndecided } from './review-files.mjs';
+import { REVIEW_DIR, pendingCases, isPendingFor, addUndecided, undecidedNames } from './review-files.mjs';
+import { expandPaths } from './checks.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skillsDir = path.resolve(here, '..', 'skills');
@@ -27,7 +28,9 @@ const offRules = Object.keys(ruleSwitches).filter((id) => ruleSwitches[id] === '
 
 const project = path.join(root, 'sfdx-project.json');
 const dirs = fs.existsSync(project) ? JSON.parse(fs.readFileSync(project, 'utf8')).packageDirectories.map((p) => p.path) : ['force-app'];
-const scope = computeScope(root, dirs);
+// NEGOPTIM_AUDIT_PATHS (set by /negoptim-standards:audit only): whole files under these paths, existing code included
+const auditPaths = (() => { try { return JSON.parse(process.env.NEGOPTIM_AUDIT_PATHS || 'null'); } catch { return null; } })();
+const scope = Array.isArray(auditPaths) ? { mode: 'audit', files: new Map(expandPaths(root, auditPaths).map((f) => [f, 'all'])), note: '' } : computeScope(root, dirs);
 if (scope.mode === 'none') { console.log(`negOptim AI review could not run: ${scope.note}`); process.exit(3); }
 const targets = [...scope.files.keys()].filter((f) => fs.existsSync(f));
 if (!targets.length) { console.log('negOptim AI review: no code was changed in this session.'); process.exit(0); }
@@ -81,7 +84,8 @@ const prompt = [
         + 'Read that file. For each one on a changed line, check the skills: if an approved alternative does fit this code, report it as a finding with alternativeExists = true and name that alternative in fix. '
         + 'If none fits, report nothing for it. For every other finding, set alternativeExists = true when the skills name an approved replacement that fits.'] : []),
     'Separately, list in "undecided" (not in findings) any platform feature, annotation, base component, module, metadata element or pattern on a changed line that no skill mentions at all, '
-        + 'in any file type, so the Tech Lead can decide it. Ordinary language (variables, loops, strings, standard types) is not undecided. These never fail the review.',
+        + 'in any file type, so the Tech Lead can decide it. Ordinary language (variables, loops, strings, standard types) is not undecided. These never fail the review.'
+        + (undecidedNames(root).length ? ` Already listed (reuse the exact name when it is the same construct, do not invent a new name for it): ${undecidedNames(root).slice(0, 80).join('; ')}.` : ''),
     'ApexDoc (apx-doc) applies to the class header and to public/global methods of top-level classes; methods of inner wrapper classes do not need it.',
     'verdict = "fail" if there is at least one finding, otherwise "pass". Use the decision id in brackets from the skill (e.g. apx-helper).'
 ].join('\n');

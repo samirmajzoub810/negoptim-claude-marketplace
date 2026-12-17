@@ -1,5 +1,5 @@
 ---
-description: Fix the issues the last negOptim check of this session found. Refuses to run when neither the rule scanner nor the AI review has run in this session yet.
+description: Fix the issues the last negOptim check or audit of this session found. Refuses to run when no check has run in this session yet.
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs":*)
 disable-model-invocation: true
 ---
@@ -15,6 +15,6 @@ Otherwise fix each numbered item, and nothing else:
 3. Change only what the item needs. Do not change other code, and do not fix problems in code that is not listed.
 4. If no approved replacement can work for an item, keep the code, add a row to the table in negoptim-review/undecided.md (Type `rule cannot be followed`, the decision id, the file, why the code needs it, each approved option you checked and why it does not fit, Status `open`) and tell the user. Do not invent a replacement.
 
-Then run this with the Bash tool and a 600000 ms timeout, and tell the user the new report path and whether anything is left:
+Then run this with the Bash tool and a 900000 ms timeout (it re-checks what the last check or audit covered), and tell the user in a short table what was fixed and what is left, with the reason for each item left:
 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs" check --session "${CLAUDE_SESSION_ID}" --from fix

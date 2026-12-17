@@ -1,23 +1,33 @@
-// The files the plugin writes for people, all in one visible folder at the project root, committed to git:
-//   negoptim-review/INDEX.md            start here: one row per check report, and how many cases wait for the Tech Lead
-//   negoptim-review/undecided.md        every case the standard does not settle yet, one table row per case
-//   negoptim-review/reports/check-NNN-<session>.md   one report per check (by hand, /fix, before a deploy, when Claude finishes)
-// Everything is a Markdown table. The folder and its files are created at session start, so they are always there.
+// The files the plugin writes for people, in one visible folder at the project root, committed to git. All tables.
+//   negoptim-review/REVIEW.md     the state of the changed code at its last check before a deployment: what is not fixed and
+//                                 why, and which rules were checked and passed. Overwritten each time; git keeps the history.
+//   negoptim-review/undecided.md  cases the standard does not settle yet, one row each, for the Tech Lead.
+//   negoptim-review/AUDIT.md      only when a person runs /negoptim-standards:audit (existing code included). Overwritten.
+// Nothing here is written by Claude or costs tokens: the files are built from the results the checks already produce.
 import fs from 'node:fs';
 import path from 'node:path';
-import { changedRanges } from './scope.mjs';
-import { stateDir } from './project.mjs';
 
 export const REVIEW_DIR = 'negoptim-review';
 const UNDECIDED = 'undecided.md';
-const INDEX = 'INDEX.md';
-const REPORTS = 'reports';
 const day = () => new Date().toISOString().slice(0, 10);
+const stamp = (iso = new Date().toISOString()) => iso.replace('T', ' ').slice(0, 16) + ' UTC';
 const esc = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || '—';
 const rel = (root, f) => path.relative(root, path.resolve(root, String(f))).replace(/\\/g, '/');
-const short = (id) => (id ? String(id).slice(0, 8) : 'unknown');
 const readLines = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n').split('\n') : []);
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+
+// The rules the pattern checker applies, by kind of file (for "checked and passed").
+const AREAS = [
+    { name: 'Apex', match: /\.(cls|trigger)$/, rules: ['apx-ann', 'apx-async', 'apx-batch', 'apx-callout', 'apx-cname', 'apx-crud', 'apx-cstyle', 'apx-ctor', 'apx-dec', 'apx-doc',
+        'apx-inner', 'apx-itype', 'apx-json', 'apx-label', 'apx-limits', 'apx-loop', 'apx-mbool', 'apx-mname', 'apx-names', 'apx-null', 'apx-oop', 'apx-perm', 'apx-restin',
+        'apx-session', 'apx-share', 'apx-static', 'apx-tcls', 'apx-testm', 'apx-tguard', 'apx-trigger', 'as-batchops', 'as-cdc', 'as-queue', 'as-sched', 'dml-partial',
+        'dml-style', 'int-files', 'int-retry', 'int-xml', 'sq-config', 'sq-fields', 'sq-order', 'sq-result', 'sq-search', 'sq-sec', 'trg-args', 'trg-ctx', 'trg-hname'] },
+    { name: 'LWC JavaScript', match: /[\\/]lwc[\\/].*\.js$/, rules: ['lwc-getters', 'lwc-loading', 'lwc-properties', 'lwh-dyn', 'lwh-modal', 'lwj-adapters', 'lwj-async',
+        'lwj-decl', 'lwj-err', 'lwj-event', 'lwj-fmt', 'lwj-func', 'lwj-global', 'lwj-i18n', 'lwj-modules', 'lwj-name'] },
+    { name: 'LWC templates', match: /[\\/]lwc[\\/].*\.html$/, rules: ['lwc-loading', 'lwh-base', 'lwh-cond', 'lwh-dyn', 'lwh-loop', 'lwh-text'] },
+    { name: 'Metadata', match: /-meta\.xml$/, rules: ['cfg-api', 'cfg-cmdt', 'cfg-label', 'cfg-names', 'cfg-ps', 'dml-share', 'fld-calc', 'fld-doc', 'fld-label', 'fld-name',
+        'fld-rel', 'fld-reltype', 'flw-doc', 'flw-fault', 'flw-mode', 'flw-name', 'flw-type', 'obj-misc', 'obj-name'] }
+];
 
 const UNDECIDED_HEAD = [
     '# negOptim undecided cases',
@@ -31,22 +41,12 @@ const UNDECIDED_HEAD = [
     '| # | Syntax or case | Type | Rule | File | Why it was used | Approved options checked | First seen | Status |',
     '|---|---|---|---|---|---|---|---|---|'
 ];
-const INDEX_HEAD = [
-    '# negOptim review index',
-    '',
-    'Start here. Every check of the code changed in a session writes a report in `reports/`; each one is a row below.',
-    'Cases the standard does not settle yet are in [undecided.md](undecided.md).',
-    '',
-    '| # | Date (UTC) | Session | Triggered by | Files | Rule scanner errors | AI review | Fixed since previous | Still open | Documented cases | New undecided | Deploy / validation | Report |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|'
-];
 
-// The folder and its files, created if missing. Never rewrites what is there.
+// The folder and undecided.md, created if missing. Never rewrites what is there.
 export function ensureReviewFiles(root) {
     const dir = path.join(root, REVIEW_DIR);
-    fs.mkdirSync(path.join(dir, REPORTS), { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
     if (!fs.existsSync(path.join(dir, UNDECIDED))) fs.writeFileSync(path.join(dir, UNDECIDED), UNDECIDED_HEAD.join('\n') + '\n');
-    if (!fs.existsSync(path.join(dir, INDEX))) fs.writeFileSync(path.join(dir, INDEX), INDEX_HEAD.join('\n') + '\n');
     return dir;
 }
 
@@ -61,162 +61,132 @@ function undecidedRows(root) {
     });
     return { lines, rows };
 }
+export const undecidedNames = (root) => undecidedRows(root).rows.filter((r) => /new syntax/i.test(r.type)).map((r) => r.name);
 
-// Cases Claude documented as "rule cannot be followed" that still let the code through (status open or approved).
-// Also reads the old negoptim-exception-requests.md headings ("## <decision id> · <file>") of earlier versions.
+// Cases Claude documented as "rule cannot be followed" that still let the code through (status open or approved), with the
+// reason. Also reads the old negoptim-exception-requests.md headings ("## <decision id> · <file>") of versions before 1.15.
 export function pendingCases(root) {
     const out = [];
     for (const r of undecidedRows(root).rows) {
         const id = (/[a-z]{2,4}-[\w-]+/.exec(r.rule) || [])[0];
         const file = (/[^\s`:]+\.[\w-]+(?:\.xml)?/.exec(r.file.replace(/`/g, '')) || [])[0];
-        if (id && file && /cannot|violat/i.test(r.type) && !/banned|alternative/.test(r.status)) out.push({ id, file: file.replace(/\\/g, '/').replace(/^\.?\//, '') });
+        if (id && file && /cannot|violat/i.test(r.type) && !/banned|alternative/.test(r.status)) out.push({ id, file: file.replace(/\\/g, '/').replace(/^\.?\//, ''), why: r.why });
     }
     const old = path.join(root, 'negoptim-exception-requests.md');
     if (fs.existsSync(old)) {
-        for (const m of fs.readFileSync(old, 'utf8').matchAll(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/gm)) out.push({ id: m[1], file: m[2].replace(/\\/g, '/').replace(/^\.?\//, '') });
+        for (const m of fs.readFileSync(old, 'utf8').matchAll(/^#{2,3}\s+`?([a-z]{2,4}-[\w-]+)`?\s+(?:·|\||-|—)\s+`?([^\s`]+?)`?(?=\s|$)/gm)) out.push({ id: m[1], file: m[2].replace(/\\/g, '/').replace(/^\.?\//, ''), why: 'see negoptim-exception-requests.md' });
     }
     return out;
 }
 export const isPendingFor = (pending, id, relFile) => pending.some((p) => p.id === id && (relFile === p.file || relFile.endsWith('/' + p.file)));
 
+// one name for near-identical spellings: case, backticks, punctuation and spacing do not count
+const key = (name) => String(name).toLowerCase().replace(/`/g, '').replace(/[^a-z0-9@.<>]+/g, ' ').trim();
+const writeRow = (r) => `| ${r.n} | ${esc(r.name)} | ${esc(r.type)} | ${esc(r.rule)} | ${esc(r.file)} | ${esc(r.why)} | ${esc(r.checked)} | ${esc(r.first)} | ${esc(r.status)} |`;
+
 // New syntax found by the checker or the AI reviewer: one row per construct, its places added to the File cell (up to 10).
-// notes: [{ name, kind, file, line, why }]. Rows a person or Claude wrote are kept as they are. Returns the number of new rows.
+// notes: [{ name, kind, file, line, why }]. Rows a person or Claude wrote keep their content. Rows whose files no longer exist
+// get "(file no longer exists)", so a renamed component does not leave a stale case. Returns the number of new rows.
 export function addUndecided(root, notes) {
-    if (!notes.length) return 0;
     ensureReviewFiles(root);
     const p = path.join(root, REVIEW_DIR, UNDECIDED);
     const { lines, rows } = undecidedRows(root);
-    let next = Math.max(0, ...rows.map((r) => r.n)) + 1, added = 0;
+    let next = Math.max(0, ...rows.map((r) => r.n)) + 1, added = 0, changed = false;
     for (const n of notes) {
         const where = `${rel(root, n.file)}:${n.line}`;
-        const row = rows.find((r) => r.name === n.name && /new syntax/i.test(r.type));
+        const row = rows.find((r) => key(r.name) === key(n.name) && /new syntax/i.test(r.type));
         if (row) {
-            const places = row.file.split(', ').filter((x) => x && x !== '—');
-            if (!places.includes(where) && places.length < 10) {
-                row.file = [...places, where].join(', ');
-                lines[row.index] = `| ${row.n} | ${esc(row.name)} | ${esc(row.type)} | ${esc(row.rule)} | ${esc(row.file)} | ${esc(row.why)} | ${esc(row.checked)} | ${esc(row.first)} | ${esc(row.status)} |`;
-            }
+            const places = row.file.split(', ').filter((x) => x && x !== '—' && !/no longer exists/.test(x));
+            if (!places.includes(where) && places.length < 10) { row.file = [...places, where].join(', '); lines[row.index] = writeRow(row); changed = true; }
             continue;
         }
-        const line = `| ${next} | ${esc(n.name)} | new syntax | — | ${esc(where)} | ${esc(n.why || `${n.kind}; added automatically, no rule mentions it`)} | — | ${day()} | open |`;
+        const r = { n: next, name: n.name, type: 'new syntax', rule: '—', file: where, why: n.why || `${n.kind}; added automatically, no rule mentions it`, checked: '—', first: day(), status: 'open' };
         const at = lines.length && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
-        lines.splice(at, 0, line);
-        rows.push({ index: at, n: next, name: n.name, type: 'new syntax', rule: '—', file: where, why: '', checked: '—', first: day(), status: 'open' });
-        next++; added++;
+        lines.splice(at, 0, writeRow(r));
+        rows.forEach((x) => { if (x.index >= at) x.index++; });
+        rows.push({ ...r, index: at });
+        next++; added++; changed = true;
     }
-    fs.writeFileSync(p, lines.join('\n').replace(/\n*$/, '\n'));
+    for (const r of rows) {
+        if (!/new syntax/i.test(r.type) || /no longer exists/.test(r.file)) continue;
+        const paths = r.file.split(', ').map((x) => x.replace(/:\d+$/, '')).filter((x) => x && x !== '—');
+        if (paths.length && paths.every((f) => !fs.existsSync(path.join(root, f)))) { r.file = `${r.file} (file no longer exists)`; lines[r.index] = writeRow(r); changed = true; }
+    }
+    if (changed) fs.writeFileSync(p, lines.join('\n').replace(/\n*$/, '\n'));
     return added;
 }
-export const openCases = (root) => undecidedRows(root).rows.filter((r) => /^(open|)$/.test(r.status)).length;
+export const openCases = (root) => undecidedRows(root).rows.filter((r) => /^(open|)$/.test(r.status) && !/no longer exists/.test(r.file)).length;
 
-// ---- reports and INDEX.md ----
-const stateFile = (root) => path.join(stateDir(root), 'reports.json');
-const readState = (root) => { try { return JSON.parse(fs.readFileSync(stateFile(root), 'utf8')); } catch { return []; } };
-const countLines = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').length; } catch { return 0; } };
-const TRIGGERS = { manual: 'by hand (/negoptim-standards:check)', fix: 're-check after /negoptim-standards:fix', deploy: 'before a deployment or validation', finish: 'Claude finished (rule scanner only)' };
-
-// r: runChecker result; ai: { status, text, findings: [{ file, line, decisionId, problem, fix, pending? }] }.
-// Writes the report, adds the INDEX row and returns { file, relPath, n, line } (line = one-line summary for the developer).
-export function writeReport(root, { trigger, sessionId, r, ai, started = new Date().toISOString(), newUndecided = 0, snapshotLine = '' }) {
-    const dir = ensureReviewFiles(root);
-    const reports = path.join(dir, REPORTS);
-    const n = Math.max(0, ...fs.readdirSync(reports).map((f) => Number((/^check-(\d+)/.exec(f) || [])[1] || 0))) + 1;
-    const num = String(n).padStart(3, '0');
-    const name = `check-${num}-${short(sessionId)}.md`;
-    const files = [...(r.scope?.files?.keys() || [])];
-    const relOf = (f) => rel(root, f);
+// ---- REVIEW.md and AUDIT.md ----
+// r: runChecker result; ai: aiResult(). Facts from this check only: nothing is inferred from earlier checks.
+function reviewTable(root, { title, intro, r, ai }) {
+    const files = [...(r.scope?.files?.keys() || [])].map((f) => rel(root, f));
+    const pending = pendingCases(root);
     const split = (msg) => { const i = msg.indexOf(': '); return i > 0 ? [msg.slice(0, i), msg.slice(i + 2)] : [msg, '—']; };
-
-    // every finding, with a key to compare with the previous report
-    const items = [];
-    for (const x of r.findings || []) { const [p, fix] = split(x.msg); items.push({ key: `${x.file}|${x.id}`, file: x.file, line: x.line, id: x.id, source: 'rule scanner', level: /pending Tech Lead/.test(x.msg) ? 'documented' : x.level, problem: p, fix }); }
-    for (const x of ai.findings || []) items.push({ key: `${relOf(x.file)}|${x.decisionId}`, file: relOf(x.file), line: x.line, id: x.decisionId, source: 'AI review', level: x.pending ? 'documented' : 'ERROR', problem: x.problem, fix: x.fix });
-    const open = items.filter((i) => i.level === 'ERROR'), documented = items.filter((i) => i.level === 'documented'), warnings = items.filter((i) => i.level === 'WARN');
-    const state = readState(root);
-    const prev = state[state.length - 1];
-    const now = new Set(items.filter((i) => i.level !== 'documented').map((i) => i.key));
-    const fixed = prev ? (prev.open || []).filter((k) => !now.has(k)) : [];
-    const changedLines = files.reduce((k, f) => k + (r.scope.files.get(f) === 'all' ? countLines(f) : r.scope.files.get(f).size), 0);
-    const time = started.replace('T', ' ').slice(0, 16);
-
-    const md = [
-        `# negOptim check ${num}`, '',
-        '## Summary', '',
-        '| Item | Value |', '|---|---|',
-        `| Date (UTC) | ${time} |`,
-        `| Session | ${short(sessionId)} |`,
-        `| Triggered by | ${TRIGGERS[trigger] || trigger} |`,
-        `| Code checked | ${r.status === 3 ? `could not be identified: ${esc(r.text)}` : files.length ? `${files.length} file(s), ${changedLines} line(s) changed since the snapshot` : 'nothing changed since the snapshot'} |`,
-        `| Rule scanner | ${r.status === 3 ? 'could not run' : `${(r.findings || []).filter((x) => x.level === 'ERROR').length} error(s), ${warnings.length} warning(s)`} |`,
-        `| AI review | ${esc(ai.text)} |`,
-        `| Fixed since the previous report | ${prev ? fixed.length : '— (first report)'} |`,
-        `| Still open (must be fixed before deploying) | ${open.length} |`,
-        `| Documented cases (no approved option fits) | ${documented.length} |`,
-        `| New undecided syntax | ${newUndecided} (see ../undecided.md) |`,
-        ...(snapshotLine ? [`| Snapshot | ${esc(snapshotLine)} |`] : []),
+    const notFixed = [];
+    for (const x of r.findings || []) {
+        const [problem, fix] = split(x.msg.replace(/ \[pending Tech Lead decision[^\]]*\]/, ''));
+        const doc = pending.find((p) => p.id === x.id && (x.file === p.file || x.file.endsWith('/' + p.file)));
+        notFixed.push({ id: x.id, problem, why: doc ? `No approved option fits: ${doc.why} (undecided.md)` : x.level === 'WARN' ? 'Warning only, does not block' : fix === '—' ? 'Open: not fixed yet' : `Open: fix with ${fix}`, file: x.file, by: 'rule scanner' });
+    }
+    for (const x of ai.findings || []) {
+        const doc = pending.find((p) => p.id === x.decisionId && (rel(root, x.file) === p.file || rel(root, x.file).endsWith('/' + p.file)));
+        notFixed.push({ id: x.decisionId, problem: x.problem, why: doc ? `No approved option fits: ${doc.why} (undecided.md)` : `Open: ${x.fix}`, file: rel(root, x.file), by: 'AI review' });
+    }
+    const found = new Set(notFixed.map((n) => n.id));
+    const passed = AREAS.map((a) => ({ name: a.name, rules: files.some((f) => a.match.test(f)) ? a.rules.filter((id) => !found.has(id)) : [] })).filter((a) => a.rules.length);
+    const scanner = r.status === 3 ? `could not run (${esc(r.text)})` : (r.findings || []).some((x) => x.level === 'ERROR') ? 'findings' : 'passed';
+    return [
+        `# ${title}`, '',
+        `${intro} · ${files.length} file(s) · rule scanner: ${scanner} · AI review: ${esc(ai.text)}`, '',
+        '## Not fixed', '',
+        ...(notFixed.length ? ['| Rule | Issue | Why it is not fixed | File | Found by |', '|---|---|---|---|---|',
+            ...notFixed.map((n) => `| ${esc(n.id)} | ${esc(n.problem)} | ${esc(n.why)} | ${esc(path.basename(n.file))} | ${n.by} |`)]
+            : ['| Result |', '|---|', '| Nothing: every finding was fixed. |']),
         '',
-        '## Findings', '',
-        ...(items.length ? ['| File | Line | Rule | Found by | Status | Problem | Approved replacement |', '|---|---|---|---|---|---|---|',
-            ...items.map((i) => `| ${esc(path.basename(i.file))} | ${i.line ?? '—'} | ${esc(i.id)} | ${i.source} | ${i.level === 'ERROR' ? 'open' : i.level === 'WARN' ? 'warning' : 'documented, see ../undecided.md'} | ${esc(i.problem)} | ${esc(i.fix)} |`)]
-            : ['| Result |', '|---|', '| No findings on the changed lines. |']),
+        '## Checked and passed', '',
+        ...(passed.length ? ['| Area | Rules checked and passed |', '|---|---|', ...passed.map((a) => `| ${a.name} | ${a.rules.join(', ')} (${a.rules.length}) |`),
+            ...(ai.status === 'pass' ? [`| AI review | every decision of the skills for these files |`] : [])]
+            : ['| Result |', '|---|', '| No file the rule scanner checks was changed. |']),
         '',
-        '## Fixed since the previous report', '',
-        ...(fixed.length ? ['| File | Rule |', '|---|---|', ...fixed.map((k) => `| ${esc(k.split('|')[0])} | ${esc(k.split('|')[1])} |`)] : ['| Result |', '|---|', `| ${prev ? 'Nothing fixed since the previous report.' : 'This is the first report.'} |`]),
-        '',
-        '## Changed code checked', '',
-        ...(files.length ? ['| File | Lines |', '|---|---|', ...files.map((f) => `| ${esc(relOf(f))} | ${esc(changedRanges(r.scope.files.get(f)))} |`)] : ['| Result |', '|---|', '| Nothing changed since the snapshot. |']),
-        '',
-        '## Deployment or validation result', '',
-        '| Result |', '|---|', '| Not run yet after this check. |', ''
+        `Cases for the Tech Lead: [undecided.md](undecided.md). The code changes themselves are in git.`, ''
     ].join('\n');
-    fs.writeFileSync(path.join(reports, name), md);
-
-    const indexPath = path.join(dir, INDEX);
-    const indexRow = `| ${n} | ${time} | ${short(sessionId)} | ${TRIGGERS[trigger] || trigger} | ${files.length} | ${r.status === 3 ? 'could not run' : (r.findings || []).filter((x) => x.level === 'ERROR').length} | ${esc(ai.short || ai.text)} | ${prev ? fixed.length : '—'} | ${open.length} | ${documented.length} | ${newUndecided} | not run | [${name}](reports/${name}) |`;
-    fs.writeFileSync(indexPath, readLines(indexPath).join('\n').replace(/\n*$/, '\n') + indexRow + '\n');
-    state.push({ n, name, at: started, sessionId, trigger, open: open.map((i) => i.key) });
-    fs.writeFileSync(stateFile(root), JSON.stringify(state.slice(-200), null, 1));
-    const relPath = `${REVIEW_DIR}/${REPORTS}/${name}`;
-    const line = `report ${relPath}: ${open.length} open, ${prev ? fixed.length : 0} fixed since the previous report, ${documented.length} documented, ${newUndecided} new undecided. Index: ${REVIEW_DIR}/${INDEX}.`;
-    return { file: path.join(reports, name), relPath, n, line, open: open.length };
 }
 
-// After a deploy or validation command: its result goes into the session's latest report and its INDEX row.
-export function recordDeployResult(root, sessionId, result) {
-    const state = readState(root);
-    const last = [...state].reverse().find((s) => s.sessionId === (sessionId || s.sessionId) && s.trigger === 'deploy');
-    if (!last) return null;
-    const p = path.join(root, REVIEW_DIR, REPORTS, last.name);
-    if (fs.existsSync(p)) {
-        const text = fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
-        const table = ['| Command | Kind | Result | Component errors | Test failures | Recorded (UTC) |', '|---|---|---|---|---|---|',
-            `| ${esc(result.command)} | ${result.kind} | ${result.status} | ${result.componentErrors ?? '—'} | ${result.testFailures ?? '—'} | ${new Date().toISOString().replace('T', ' ').slice(0, 16)} |`].join('\n');
-        const updated = text.includes('| Not run yet after this check. |')
-            ? text.replace('| Result |\n|---|\n| Not run yet after this check. |', table)
-            : text.replace(/\n*$/, '\n') + table.split('\n').slice(2).join('\n') + '\n';
-        fs.writeFileSync(p, updated);
-    }
-    const indexPath = path.join(root, REVIEW_DIR, INDEX);
-    const lines = readLines(indexPath);
-    const i = lines.findIndex((l) => l.includes(`](reports/${last.name})`));
-    if (i >= 0) {
-        const c = cells(lines[i]);
-        c[11] = `${result.kind}: ${result.status}`;
-        lines[i] = `| ${c.join(' | ')} |`;
-        fs.writeFileSync(indexPath, lines.join('\n').replace(/\n*$/, '\n'));
-    }
-    return last.name;
+// Before a deployment or validation: REVIEW.md, overwritten. Returns { relPath, line, open }.
+export function writeReview(root, { r, ai, started }) {
+    ensureReviewFiles(root);
+    const md = reviewTable(root, { title: 'negOptim review: code changed since the last deployment', intro: `Checked before a deployment on ${stamp(started)}`, r, ai });
+    fs.writeFileSync(path.join(root, REVIEW_DIR, 'REVIEW.md'), md);
+    const open = (r.findings || []).filter((x) => x.level === 'ERROR').length + (ai.findings || []).filter((x) => !x.pending).length;
+    return { relPath: `${REVIEW_DIR}/REVIEW.md`, open, line: `review written to ${REVIEW_DIR}/REVIEW.md (${open} open, ${pendingCases(root).length} documented case(s)).` };
 }
 
-// Reads the AI review's entry in findings.log (written after `started`) into the shape writeReport takes.
+// /negoptim-standards:audit: AUDIT.md, overwritten.
+export function writeAudit(root, { r, ai, started, targets }) {
+    ensureReviewFiles(root);
+    const md = reviewTable(root, { title: 'negOptim audit: existing code included', intro: `Run by hand on ${stamp(started)} for ${targets.join(', ')}`, r, ai });
+    fs.writeFileSync(path.join(root, REVIEW_DIR, 'AUDIT.md'), md);
+    return { relPath: `${REVIEW_DIR}/AUDIT.md` };
+}
+
+// After a deploy or validation command: its result is added to REVIEW.md's first line.
+export function recordDeployResult(root, result) {
+    const p = path.join(root, REVIEW_DIR, 'REVIEW.md');
+    if (!fs.existsSync(p)) return null;
+    const lines = readLines(p);
+    const i = lines.findIndex((l) => l.startsWith('Checked before a deployment'));
+    if (i < 0) return null;
+    lines[i] = lines[i].replace(/ · (deployment|validation): .*$/, '') + ` · ${result.kind}: ${result.status}${result.componentErrors ? `, ${result.componentErrors} component error(s)` : ''}${result.testFailures ? `, ${result.testFailures} test failure(s)` : ''}`;
+    fs.writeFileSync(p, lines.join('\n'));
+    return 'REVIEW.md';
+}
+
+// Reads the AI review's entry in findings.log (written after `started`).
 export function aiResult(root, a, started, cfg = {}) {
-    const res = aiResultInner(root, a, started, cfg);
-    return res;
-}
-function aiResultInner(root, a, started, cfg) {
-    if (a === 'skipped') return { status: 'skipped', text: 'not run yet: the rule scanner findings come first', short: 'not run yet', findings: [], newUndecided: 0 };
-    if (cfg.aiReview === 'off') return { status: 'off', text: 'switched off in .negoptim-standards.json', short: 'off', findings: [] };
-    if (!a) return { status: 'off', text: 'not run (the rule scanner could not identify the changed code)', short: 'not run', findings: [] };
+    if (a === 'skipped') return { status: 'skipped', text: 'not run yet: the rule scanner findings come first', findings: [], newUndecided: 0 };
+    if (cfg.aiReview === 'off') return { status: 'off', text: 'switched off in .negoptim-standards.json', findings: [], newUndecided: 0 };
+    if (!a) return { status: 'off', text: 'not run', findings: [], newUndecided: 0 };
     const logP = path.join(root, '.negoptim', 'findings.log');
     const entry = fs.existsSync(logP) ? fs.readFileSync(logP, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } })
         .filter((e) => e && e.source === 'ai-review' && e.at >= started).pop() : null;
@@ -224,9 +194,9 @@ function aiResultInner(root, a, started, cfg) {
     const cost = entry ? ` (${entry.seconds} s, $${Number(entry.costUsd || 0).toFixed(2)})` : '';
     const nu = entry?.newUndecided || 0;
     const advisory = (entry?.advisory || []).map((f) => ({ ...f, pending: /pending Tech Lead decision/.test(f.fix || '') }));
-    if (a.status === 0 && /already approved/.test(out)) return { status: 'pass', text: 'passed earlier for exactly this code', short: 'passed', findings: [], newUndecided: nu };
-    if (a.status === 0 && /no code was changed/.test(out)) return { status: 'none', text: 'nothing to review', short: 'nothing to review', findings: [], newUndecided: nu };
-    if (a.status === 0) return { status: 'pass', text: `passed${cost}`, short: 'passed', findings: advisory, newUndecided: nu };
-    if (a.status === 1 && /AI review found/.test(out)) return { status: 'fail', text: `found ${entry?.findings?.length || 0} problem(s)${cost}`, short: `${entry?.findings?.length || 0} problem(s)`, findings: [...(entry?.findings || []), ...advisory], newUndecided: nu };
-    return { status: 'error', text: `could not run: ${(out || a.stderr || a.error?.message || 'no output').trim().split('\n').pop().slice(0, 200)}`, short: 'could not run', findings: [] };
+    if (a.status === 0 && /already approved/.test(out)) return { status: 'pass', text: 'passed earlier for exactly this code', findings: [], newUndecided: 0 };
+    if (a.status === 0 && /no code was changed/.test(out)) return { status: 'none', text: 'nothing to review', findings: [], newUndecided: 0 };
+    if (a.status === 0) return { status: 'pass', text: `passed${cost}`, findings: advisory, newUndecided: nu };
+    if (a.status === 1 && /AI review found/.test(out)) return { status: 'fail', text: `found ${entry?.findings?.length || 0} problem(s)${cost}`, findings: [...(entry?.findings || []), ...advisory], newUndecided: nu };
+    return { status: 'error', text: `could not run: ${(out || a.stderr || a.error?.message || 'no output').trim().split('\n').pop().slice(0, 200)}`, findings: [], newUndecided: 0 };
 }

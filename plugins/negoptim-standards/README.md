@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.15.0
+# negoptim-standards (Claude Code plugin) v1.15.1
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker and an AI reviewer. Claude fixes what an approved alternative can fix before deploying; where no approved alternative fits, it documents why and continues. Nobody waits for the Tech Lead. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -43,15 +43,15 @@ The CI workflow checks only the lines a pull request adds or modifies (`--diff o
 Commit them, put `.negoptim-*.json`, `standards/`, `.claude/settings.json` and the workflow under the Tech Lead in `CODEOWNERS`, and make the "negOptim standards" check required in branch protection.
 
 ## 3. The review folder: `negoptim-review/`
-Everything the plugin writes for people is in one folder at the project root, created at the first session and committed to git, so the team and the Tech Lead see it in every pull request. Every file is a table.
+Everything the plugin writes for people is in one folder at the project root, created at the first session and committed to git. Every file is a table, and none repeats what git already shows.
 
-| File | What it holds | Written by |
+| File | What it holds | Written |
 |---|---|---|
-| `negoptim-review/INDEX.md` | Start here: one row per check report (date, session, what triggered it, errors, AI review, fixed since the previous report, still open, documented cases, new undecided syntax, deploy or validation result, link) | The plugin |
-| `negoptim-review/reports/check-NNN-<session>.md` | One report per check: summary, findings with their approved replacement, what was fixed since the previous report, the code checked, and the result of the deployment or validation that followed | The plugin, every time: `/negoptim-standards:check`, the re-check of `/negoptim-standards:fix`, every check before a deployment or validation, and when Claude finishes a turn with changed code |
-| `negoptim-review/undecided.md` | Every case the standard does not settle yet, one row each, for the Tech Lead | The plugin (new syntax, any file type) and Claude (rules that cannot be followed here) |
+| `negoptim-review/REVIEW.md` | The state of the code changed since the last deployment: **Not fixed** (rule, issue, why) and **Checked and passed** (rules per area) | At every check before a deployment or validation, overwritten; the deploy result is added to its first line. Its history is in git. |
+| `negoptim-review/undecided.md` | Every case the standard does not settle yet, one row each, for the Tech Lead | When new syntax is found (the plugin) or a rule cannot be followed (Claude, with its reasons) |
+| `negoptim-review/AUDIT.md` | The same tables for existing code | Only when a person runs `/negoptim-standards:audit` |
 
-The developer is told on screen where the files are at session start and whenever a report is written. Claude cannot edit the reports or the index.
+`/negoptim-standards:check`, `/negoptim-standards:fix`, the checks after each edit and when Claude finishes report in the chat only. The developer is told on screen where the files are at session start. Claude cannot edit `REVIEW.md` or `AUDIT.md`.
 
 **Undecided cases, never blocking:**
 - **New syntax** that no rule mentions: Claude uses it and keeps working. The plugin adds a row (the checker for Apex, the AI reviewer for every file type).
@@ -100,9 +100,10 @@ The checks still run by themselves before every deployment Claude starts and whe
 
 | Command | What it does |
 |---|---|
-| `/negoptim-standards:check` | Runs the rule scanner and the AI review on the code changed since the snapshot and writes a numbered report in `negoptim-review/reports/`, with a row in `INDEX.md`. Every run gets the next number, even when nothing changed, so earlier reports are never overwritten. |
+| `/negoptim-standards:check` | Runs the rule scanner and the AI review on the code changed since the snapshot. Results in the chat; no file. |
 | `/negoptim-standards:snapshot` | Says whether this session took a new snapshot of the code, kept one from an earlier session (git HEAD had not moved) or took one after a deployment, and what has changed since. |
-| `/negoptim-standards:fix` | Fixes what the last check of this session found, following each proposed replacement, then runs the check again and writes a new report. **It refuses to start when neither the rule scanner nor the AI review has run in this session**: the prerequisite runs before Claude sees the command, so Claude cannot skip it. A check run by the Stop hook counts. |
+| `/negoptim-standards:fix` | Fixes what the last check or audit of this session found, following each approved replacement, then re-checks the same code and shows what was fixed and what is left, with the reason. **It refuses to start when no check has run in this session**: the prerequisite runs before Claude sees the command. |
+| `/negoptim-standards:audit [folders or files] [--ai]` | **By hand only.** Checks whole files, existing code included (default: the whole project), and writes `negoptim-review/AUDIT.md`. For refactoring legacy code to the standard. The AI review runs when folders or files are named or with `--ai`, because a whole-project AI review can be slow and expensive. |
 
 The report format is described in section 3. Undecided constructs go to `undecided.md`, not into the findings, and are not offered as fixes.
 
