@@ -88,3 +88,7 @@ To get a release: `claude plugin marketplace update negoptim`, then `claude plug
 ## [1.2.0] - 2026-12-07
 ### Added
 - First published version: seven skills (Apex, data access, async, integration, LWC, legacy UI, metadata), the standards checker, the gate hooks and `find-helpers`.
+
+## Repository changes (no new plugin version)
+- 2026-12-17: repository README rewritten (latest release, install, auto-update, commands, review files) and this changelog added.
+- 2026-12-16: commit history rewritten to remove co-author lines. Commit ids before that date changed; versions and content did not. If `claude plugin marketplace update negoptim` fails on an old install, remove the marketplace and add it again.
