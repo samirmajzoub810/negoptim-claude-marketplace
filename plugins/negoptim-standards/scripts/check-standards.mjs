@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * negOptim standards checker (decision snapshot 2026-12-07).
+ * negOptim standards checker (decision snapshot 2026-12-17).
  * Usage: node standards/check-standards.mjs [--root dir] [--config file] [--diff base-ref] [--log file] <file or folder> [...]
  * Prints ERROR / WARN lines with the decision id and the approved alternative. Exit code 1 when an ERROR is found.
  * --diff origin/main: report only lines added or modified since the merge base with that ref (pull request checks).
@@ -263,6 +263,35 @@ function checkTestClass(file, raw, src) {
         if (!TEST_METHOD_NAME.test(method)) add('ERROR', 'apx-testm', file, line, `test method ${method}: name it case<N>_<camelCase> (case1_validateInvoice)`);
         if (!raw.slice(0, m.index).trimEnd().endsWith('*/')) add('ERROR', 'apx-testm', file, line, `test method ${method}: put /** <the case and the expected result> **/ right above it`);
     });
+    // Testing decisions of the 2026-12-17 snapshot: the options the Tech Lead did not adopt
+    each(/\bSystem\.assert(?:Equals|NotEquals)?\s*\(/, src, (m) => add('ERROR', 'apx-assert', file, lineOf(src, m.index), 'System.assert* is not approved: Assert.areEqual / isTrue / isNotNull / fail with a message'));
+    each(/\bSeeAllData\s*=\s*true\b/i, src, (m) => add('ERROR', 'apx-tcov', file, lineOf(src, m.index), 'SeeAllData=true is not approved: create the records with TestDataFactory'));
+    each(/\bTest\.getEventBus\s*\(\s*\)\s*\.\s*deliver\s*\(/, src, (m) => add('ERROR', 'tst-async', file, lineOf(src, m.index), 'Test.getEventBus().deliver() is not approved: Test.startTest() / Test.stopTest()'));
+    each(/\bSystem\.StubProvider\b|\bimplements\s+[^{]*\bStubProvider\b|\bTest\.createStub\s*\(/, src, (m) => add('ERROR', 'apx-calltest', file, lineOf(src, m.index), 'the Stub API is not approved: HttpCalloutMock (Test.setMock) or Test.isRunningTest()'));
+}
+
+// CSS & SLDS decisions (2026-12-17 snapshot): everything is approved except camelCase/snake_case class names, em units,
+// double-dash SLDS modifiers and Font Awesome. greyBg is the class of the approved negOptim loader.
+const CSS_CLASS_OK = new Set(['greyBg']);
+function checkLwcCss(file, raw) {
+    const src = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    // selectors: the text before each "{" that is not an at-rule
+    each(/(^|[{};])([^{};]*)(?=\{)/, src, (m) => {
+        const sel = m[2];
+        if (/^\s*@/.test(sel)) return;
+        const start = m.index + m[1].length;
+        each(/\.(-?[A-Za-z_][\w-]*)/, sel, (c) => {
+            const name = c[1];
+            if (/^slds-/.test(name) || CSS_CLASS_OK.has(name) || !/[A-Z_]/.test(name)) return;
+            add('ERROR', 'css-class', file, lineOf(src, start + c.index), `class .${name}: CSS class names are kebab-case (.header-row)`);
+        });
+    });
+    each(/(?<![\w.-])\d*\.?\d+em\b/, src, (m) => add('ERROR', 'css-unit', file, lineOf(src, m.index), `${m[0]}: em is not approved: px, % or rem`));
+    checkSldsShared(file, src);
+}
+function checkSldsShared(file, src) {
+    each(/(?<![\w-])slds-[a-z0-9_-]*?[a-z0-9]--[a-z]/, src, (m) => add('ERROR', 'slds-mod', file, lineOf(src, m.index), 'double-dash SLDS modifiers are not approved: single underscore (slds-button_brand)'));
+    each(/font-?awesome|\bfa[srlbd]?\s+fa-[a-z]/i, src, (m) => add('ERROR', 'slds-icons', file, lineOf(src, m.index), 'Font Awesome is not approved: lightning-icon, <img> or inline SVG'));
 }
 
 function checkLwcJs(file, raw) {
@@ -463,7 +492,8 @@ for (const f of files) {
     const inLwc = /[\\/]lwc[\\/]/.test(f);
     if (/\.(cls|trigger)$/.test(f)) checkApex(f, raw);
     else if (inLwc && f.endsWith('.js') && !f.endsWith('.test.js')) { checkLwcJs(f, raw); bundles.add(path.dirname(f)); }
-    else if (inLwc && f.endsWith('.html')) { checkLwcHtml(f, raw); bundles.add(path.dirname(f)); }
+    else if (inLwc && f.endsWith('.html')) { checkLwcHtml(f, raw); checkSldsShared(f, raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '))); bundles.add(path.dirname(f)); }
+    else if (inLwc && f.endsWith('.css')) checkLwcCss(f, raw);
     else if (f.endsWith('-meta.xml')) checkXml(f, raw);
     checkPaths(f, raw);
 }

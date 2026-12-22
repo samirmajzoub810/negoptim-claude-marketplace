@@ -15,8 +15,8 @@ public with sharing class <Name>Batch implements Database.Batchable<SObject>, Da
         if (contractIdSet != null && !contractIdSet.isEmpty()) {
             this.query += ' AND Contract__c IN (\'' + String.join(new List<Id>(contractIdSet), '\', \'') + '\')';
         }
-        nb.logParameter('query', this.query);
-        nb.logParameter('contractIdSet', contractIdSet);
+        this.nb.logParameter('query', this.query);
+        this.nb.logParameter('contractIdSet', contractIdSet);
     }
 
     public Database.Batchable<SObject> getBatchInstance(Map<String, Object> paramsMap) {
@@ -26,7 +26,7 @@ public with sharing class <Name>Batch implements Database.Batchable<SObject>, Da
     }
 
     public Database.QueryLocator start(Database.BatchableContext bc) {
-        return Database.getQueryLocator(query);
+        return Database.getQueryLocator(this.query);
     }
 
     public void execute(Database.BatchableContext bc, List<Invoice__c> scope) {
@@ -35,16 +35,16 @@ public with sharing class <Name>Batch implements Database.Batchable<SObject>, Da
             // work on scope
         } catch (DmlException e) {
             Database.rollback(sp);
-            nb.logError('Exception: ' + e.getMessage() + ' - ' + e.getLineNumber());
+            this.nb.logError('Exception: ' + e.getMessage() + ' - ' + e.getLineNumber());
         } catch (Exception e) {
             Database.rollback(sp);
-            nb.logError(e);
+            this.nb.logError(e);
         }
-        nb.incrementBatchIndex();
+        this.nb.incrementBatchIndex();
     }
 
     public void finish(Database.BatchableContext bc) {
-        nb.saveLog(bc);
+        this.nb.saveLog(bc);
     }
 }
 

@@ -30,7 +30,7 @@ Decision ids in brackets. Closed lists: use only approved options. Load together
    - Production classes: `Database.insert(rows)` / `Database.update(rows)` (all-or-none), or `Database.insert(rows, false)` when partial success is wanted.
    - Plain DML statements (`insert rows;`) **only in test classes**.
 3. **Partial success** [dml-partial]: loop over `Database.SaveResult` and handle failures, or catch `DmlException`. Never ignore results.
-4. **No queries or DML inside loops** [apx-limits]. Query once with `IN :idSet` and map the results.
+4. **No queries or DML inside loops** [apx-limits]. Query once with `IN :idSet` and map the results. In queries write `TRUE`/`FALSE` in upper case [sq-filter].
 5. **Injection** [sq-dyn]: bind variables (`Database.queryWithBinds`, `:var`) or `String.escapeSingleQuotes()`. Plain concatenation only for non-text values (Ids, numbers, dates).
 
 ## Approved choices
@@ -38,7 +38,7 @@ Decision ids in brackets. Closed lists: use only approved options. Load together
 |---|---|---|
 | Query form [sq-form] | static SOQL, `Database.queryWithBinds()`, `Database.query()` | — |
 | Fields [sq-fields] | explicit field list; list built from describe | `FIELDS(ALL)` |
-| Filters [sq-filter] | `IN :list`, `= :var`, date literals, `LIKE :pattern` | — |
+| Filters [sq-filter] | `IN :list`, `= :var`, date literals, `LIKE :pattern`, `Active__c = TRUE` | lower-case `true` / `false` |
 | Order/limit [sq-order] | `ORDER BY`, `LIMIT`, `OFFSET` | `FOR UPDATE` |
 | Relationships [sq-rel] | parent `__r.Field`, child subquery, separate queries + Map | — |
 | Results [sq-result] | `List<SObject>`, `new Map<Id, SObject>([…])`, single SObject with `LIMIT 1` | `[…][0]` index |
@@ -48,7 +48,7 @@ Decision ids in brackets. Closed lists: use only approved options. Load together
 | Describe [sq-schema] | `SObjectType.X.fields.Y`, `getDescribe().fields.getMap()`, `getDescribe()`, `Schema.getGlobalDescribe()` | — |
 | Savepoint [dml-sp] | `Database.setSavepoint()` / `Database.rollback(sp)` around multi-step writes | — |
 | Upsert [dml-upsert] | `Database.upsert(rows, X__c.ExternalId__c, false)` | query then insert/update |
-| Sharing [dml-share] | `__Share` records for Apex managed sharing | — |
+| Sharing [dml-share] | `__Share` records for Apex managed sharing | sharing rules or org-wide defaults instead |
 
 ## Examples
 ```apex

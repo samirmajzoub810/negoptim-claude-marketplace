@@ -2,7 +2,7 @@
 
 A Claude Code plugin marketplace for ULiT. It contains one plugin, **negoptim-standards**: the negOptim Salesforce coding standard approved by the Senior Tech Lead, built into Claude Code so that the code it writes follows the company rules.
 
-**Latest release: 1.15.1** · [Changelog](CHANGELOG.md) · [Full documentation](plugins/negoptim-standards/README.md)
+**Latest release: 1.16.0** · [Changelog](CHANGELOG.md) · [Full documentation](plugins/negoptim-standards/README.md)
 
 ## What it does
 | | |

@@ -16,7 +16,8 @@ const skillsDir = [path.join(here, '..', 'skills'), path.join(here, '..', '.clau
 const readSkill = (name) => {
     const p = path.join(skillsDir, name, 'SKILL.md');
     if (!fs.existsSync(p)) return '';
-    return fs.readFileSync(p, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '');
+    // built SKILL.md files have Windows line endings: the front matter is removed with either ending
+    return fs.readFileSync(p, 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 };
 // the MUST rules section only (everything before the first approved-choices / workflow / examples section)
 const mustRules = (text) => text.split(/\n## (?:Approved choices|Approved choices \(closed lists\)|Workflow|Examples|References)/)[0];
@@ -46,6 +47,15 @@ const debug = (msg) => { if (process.env.NEGOPTIM_HOOK_LOG) fs.appendFileSync(pr
 // Each skill is added once per session (it stays in the conversation afterwards). The record is cleared on startup,
 // /clear and compaction ("reset" mode, SessionStart hook), because after compaction the earlier copy is gone.
 const sentFile = (root) => path.join(root, '.negoptim', 'context-sent.json');
+// Skills Claude already loaded itself (Skill tool) since the last compaction: their text is in the context, so it is not sent again.
+function loadedSkills(transcript) {
+    try {
+        let t = fs.readFileSync(transcript, 'utf8');
+        const cut = t.lastIndexOf('"compact_boundary"');
+        if (cut >= 0) t = t.slice(cut);
+        return new Set([...t.matchAll(/"skill"\s*:\s*"(?:[\w-]+:)?(negoptim-[\w-]+)"/g)].map((m) => m[1]));
+    } catch { return new Set(); }
+}
 
 try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
@@ -59,7 +69,8 @@ try {
     const session = input.session_id || 'unknown';
     const sentRaw = fs.existsSync(sentFile(root)) ? JSON.parse(fs.readFileSync(sentFile(root), 'utf8')) : {};
     const sent = sentRaw.session === session ? sentRaw : { session, skills: [] };
-    const picks = selectSkills(file, content).filter((p) => !sent.skills.includes(p.skill));
+    const loaded = input.transcript_path ? loadedSkills(input.transcript_path) : new Set();
+    const picks = selectSkills(file, content).filter((p) => !sent.skills.includes(p.skill) && !loaded.has(p.skill));
     debug(`${file} -> ${picks.map((p) => p.skill).join(', ') || 'nothing new'} (input fields: ${Object.keys(input).join(',')}; permission_mode=${input.permission_mode})`);
     if (!picks.length) process.exit(0);
 
@@ -69,7 +80,8 @@ try {
         const text = readSkill(skill);
         // the language rules only: the generic company rules block (same in every skill) is left out to stay under the cap
         // the file list of "## References" is left out too: Claude sees it when it loads the skill itself
-        const body = (full ? text : mustRules(text)).replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n').replace(/\r?\n## References\r?\n[\s\S]*?(?=\r?\n## |$)/, '\n');
+        // the loader CSS is left out as well (it would push the LWC skill over the cap); Claude gets it when it loads the skill
+        const body = (full ? text : mustRules(text)).replace(/<!-- loader-css -->[\s\S]*?<!-- \/loader-css -->\r?\n?/, '').replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n').replace(/\r?\n## References\r?\n[\s\S]*?(?=\r?\n## |$)/, '\n');
         const block = `### ${skill}${full ? '' : ' (MUST rules)'}\n${body.trim()}\n`;
         if (total + block.length > CAP) break; // never cut a skill in the middle
         parts.push(block);

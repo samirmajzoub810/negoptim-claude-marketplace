@@ -13,6 +13,9 @@
 | `private static final String STATUS_OPEN = 'Open';` | — | apx-enum, apx-names |
 | `private static Map<Id, Account> accountCacheMap;` | `Cache.Org.get(…)` (Platform Cache) | apx-static |
 | Inner `public class RowWrapper { @AuraEnabled public String name; }` | top-level `InvoiceDTO` class | apx-inner |
+| `this.nb.setSuccessLogResultsTable(this.successTable);` | `nb.setSuccessLogResultsTable(successTable);` | apx-props |
+| `@AuraEnabled public String name { get; set; }` in a wrapper | — | apx-aura |
+| `Set<Id>` + `Map<Id, List<Line__c>>`, one query | `if (Limits.getQueries() > 90)`, a query or DML per record | apx-limits |
 | `JSON.serialize(wrapper)` / typed wrapper return | `JSONGenerator` | apx-aurar, apx-json |
 | `catch (QueryException qe) { NegoptimHelper.getInaccessibleFields(qe); }` | `catch (Exception e) {}` (empty) | apx-exc |
 | `throw new DatatableException(…)` (`public class DatatableException extends Exception {}`) | `throw new Datatable.WrongSObjectFieldException(…)` | apx-itype |

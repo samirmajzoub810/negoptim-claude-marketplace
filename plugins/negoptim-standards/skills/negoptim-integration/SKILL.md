@@ -22,7 +22,7 @@ Decision ids in brackets. Closed lists. Load with `negoptim-apex`.
 ## MUST rules
 1. **REST API version** [int-apiver]: approved options are the helper `NegoptimHelper.getServicesApiVersion()` and a hard-coded `/services/data/vXX.X/` version. The helper is not in negOptim `master` yet. If it does not exist in your project, keep the version in **one** named constant (e.g. `private static final String API_VERSION = 'v67.0';`) rather than repeating it in each URL.
 2. **Self callouts to the same org** [apx-endpoint, apx-session]: build the base URL from the org domain and authenticate with the session id from the Visualforce-page helper `NegoptimHelper.getSessionId()`. `UserInfo.getSessionId()` is not approved.
-3. **External services** [apx-endpoint]: Named Credential (`callout:Name/path`) or an endpoint built in Apex from configuration.
+3. **External services** [apx-endpoint]: Named Credential (`callout:Name/path`) or an endpoint built in Apex (`baseUrl + '/invoices'`); a hard-coded base URL is approved.
 4. **HTTP** [apx-httpm]: `GET` / `POST`; always `req.setTimeout(...)`; treat any `2xx` status as success (`res.getStatusCode() >= 200 && res.getStatusCode() < 300`); otherwise throw a custom exception with a label message.
 5. **Retries** [int-retry]: none of the retry patterns are approved. Do not add retry loops, retry queueables or `EventBus.RetryableException`.
 

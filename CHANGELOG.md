@@ -4,6 +4,28 @@ All notable changes to the **negoptim-standards** plugin. Newest first. Versions
 
 To get a release: `claude plugin marketplace update negoptim`, then `claude plugin update negoptim-standards@negoptim`, then restart Claude Code. With auto-update on (see the [README](README.md)) it arrives by itself when Claude Code starts.
 
+## [1.16.0] - 2026-12-17
+**Compared with 1.15.1, in short**
+1. **More rules.** Before: Testing and CSS & SLDS were missing and 12 rules were only partly covered. Now: they are in the skills, with automatic checks for several (`System.assertEquals` is reported; use `Assert.areEqual`).
+2. **Faster, cheaper AI review.** Before: the reviewer opened the rule files and code itself (about 20 s, $0.14). Now: one request with the rules and changed code (about 7 s, $0.04). Measured on small test cases.
+3. **Lost findings fixed.** Before: a finding with a short file name could be dropped and the deployment went through. Now: it is kept.
+4. **Less repeated text.** Before: rules Claude had already loaded could be sent again. Now: they are skipped, except after a compaction.
+
+### Added
+- The Tech Lead's Testing decisions in the Apex skill (with `references/testing.md`): `Assert` class, records from `TestDataFactory`, bulk / negative / `System.runAs()` cases, `HttpCalloutMock` or `Test.isRunningTest()` for callouts, `Test.startTest()` / `Test.stopTest()` for async work. LWC Jest tests: optional; a real test uses `createElement()`, `jest.mock()` and the wire adapter's `emit()`.
+- The 12 CSS & SLDS decisions in the LWC skill. Most options are approved; not approved: camelCase or snake_case class names, `em`, double-dash SLDS modifiers (`slds-button--brand`), Font Awesome.
+- Checker rules for what is not approved: `System.assert*` (`apx-assert`), `SeeAllData=true` (`apx-tcov`), `Test.getEventBus().deliver()` (`tst-async`), the Stub API (`apx-calltest`); LWC `.css` files are now checked: class names (`css-class`), `em` (`css-unit`), double-dash modifiers (`slds-mod`, also in HTML) and Font Awesome (`slds-icons`).
+- Details that were missing from 12 decisions already in the skills: `@AuraEnabled` on wrapper properties, no shared base class except for global settings, no `Limits.get*` checks, `this.` for instance members, `@InvocableMethod` with only a label, upper-case `TRUE`/`FALSE` in queries, sharing rules and org-wide defaults not approved in place of `__Share`, batch settings loaded once in the constructor, no `AsyncApexJob` monitoring or `Database.RaisesPlatformEvents`, hard-coded base URL approved, `XMLHttpRequest` approved, confirmation before a new property in any code component's metadata XML.
+### Changed
+- The AI review is one request with no tools: the matching skills and the numbered changed code go in the request. About a third of the cost and half the time of the earlier tool-using session in our tests, with as many problems found. The reviewer can no longer read any file. A large change is split into several requests.
+- The rules hand-out before an edit is not sent for a skill Claude has already loaded itself (sent again after a compaction).
+- The rules follow the decision snapshot of 2026-12-17 (the decisions saved on 2026-12-14 included).
+- The batch template uses `this.` for its instance members.
+### Fixed
+- The LWC skill shows the full negOptim loader CSS, the `.loader span` rule included (1.15.1 showed a shortened copy without it).
+- The AI review no longer drops a finding whose file path the reviewer wrote in short form (for example `InvoiceServices.cls`); before, such a finding was discarded as "not a changed line" and the deploy went through.
+- The skill text sent before an edit no longer includes the skill's front matter (about 550 characters each), so the Apex and SOQL rules keep room under the size limit.
+
 ## [1.15.1] - 2026-12-17
 ### Added
 - `/negoptim-standards:audit [folders or files] [--ai]`: checks whole files, existing code included, only when a person runs it, and writes `negoptim-review/AUDIT.md`. For refactoring legacy code to the standard. `/negoptim-standards:fix` can then fix what the audit listed.

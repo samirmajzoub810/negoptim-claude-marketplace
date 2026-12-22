@@ -1,6 +1,6 @@
 ---
 name: negoptim-lwc
-description: negOptim company standard for Lightning Web Components - bundle structure with properties.js, labels, Apex calls (initData/loadData with .then), wire naming, toasts through c/appHelper, template directives, base components and slds-table, naming and formatting. Use whenever you create or change any LWC (.js, .html, .css, js-meta.xml) in a negOptim project. Takes priority over generic LWC skills.
+description: negOptim company standard for Lightning Web Components - bundle structure with properties.js, labels, Apex calls (initData/loadData with .then), wire naming, toasts through c/appHelper, template directives, base components and slds-table, CSS and SLDS classes, Jest tests, naming and formatting. Use whenever you create or change any LWC (.js, .html, .css, js-meta.xml) in a negOptim project. Takes priority over generic LWC skills.
 ---
 
 # negOptim LWC standard
@@ -17,7 +17,7 @@ description: negOptim company standard for Lightning Web Components - bundle str
 - If no approved alternative of a rule can work here (for example the helper it names is not available in this project), do not stop and never ask the developer to write `.negoptim-exceptions.json`: keep your code, add a row to the table in `negoptim-review/undecided.md` (Type `rule cannot be followed`, the decision id, the file, why the code needs it, each approved option you checked and why it does not fit, Status `open`), and continue. That row never blocks (the AI reviewer checks that no approved option fits); the Tech Lead improves the skills from these rows later.
 - Before every deployment the plugin writes `negoptim-review/REVIEW.md` (what is not fixed and why, which rules passed). Mention it in your summary to the developer. Never edit `REVIEW.md`, `AUDIT.md` or `.negoptim-*.json`.
 
-Decision ids in brackets. Closed lists: use only approved options. CSS has no company decision yet: keep CSS minimal and use SLDS classes.
+Decision ids in brackets. Closed lists: use only approved options.
 
 ## MUST rules
 
@@ -40,7 +40,7 @@ invoiceManager/
 Every visible string (titles, button labels, column labels, messages, empty states, alternative text) is a custom label used as `{labels.LBL_Xxx}` in HTML or `labels.LBL_Xxx` in JS. Before creating a label, look for an existing one with the same meaning and reuse it; every label needs a French translation. Follow the label workflow in `negoptim-metadata`.
 
 ### 3. Loading state [cx LWC Loading, lwj-state]
-The loading flag is named `isLoading`: `@track isLoading = true;` while data loads. Show the negOptim loader (full CSS in `assets/negoptimLoader.css`); `<lightning-spinner>` and home-made spinners are not approved:
+The loading flag is named `isLoading`: `@track isLoading = true;` while data loads. Show the negOptim loader: copy its CSS from `assets/negoptimLoader.css` into the component's `.css` unchanged; `<lightning-spinner>` and home-made spinners are not approved:
 ```html
 <template lwc:if={isLoading}>
     <div class="slds-spinner_container greyBg">
@@ -48,10 +48,39 @@ The loading flag is named `isLoading`: `@track isLoading = true;` while data loa
     </div>
 </template>
 ```
+<!-- loader-css -->
+The loader CSS, to copy unchanged (no need to open the asset):
 ```css
-.loader { position: absolute; width: 50px; height: 50px; border-radius: 50%; background: linear-gradient(0.4turn, rgb(210 215 48), rgb(12 180 186), rgb(255, 255, 255)); animation: animate 1.2s linear infinite; }
-.loader:after { content: ''; position: absolute; top: 10px; left: 10px; right: 10px; bottom: 10px; background: #f1f1f1; border-radius: 50%; }
+/* negOptim loader: add to the component's .css file */
+.loader {
+    position: absolute;
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    background: linear-gradient(0.4turn, rgb(210 215 48), rgb(12 180 186), rgb(255, 255, 255));
+    animation: animate 1.2s linear infinite;
+}
+
+.loader span {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: linear-gradient(0.4turn, rgb(210 215 48), rgb(12 180 186), rgb(255, 255, 255));
+}
+
+.loader:after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    background: #f1f1f1;
+    border-radius: 50%;
+}
 ```
+<!-- /loader-css -->
 
 ### 4. Calling Apex [lwj-async, lwj-wirefn, lwj-adapters]
 - Start-up sequence: `connectedCallback()` calls `this.initData()`. `initData()` calls the Apex `initData` (settings, options, metadata) with `.then(...)`, then calls `this.loadData()` for the rows. Template: `assets/component.js.template`.
@@ -105,10 +134,24 @@ import { showNotification } from 'c/appHelper';
 | Navigation [lwj-nav] | `NavigationMixin` with `standard__recordPage`/`objectPage`/`webPage` | — |
 | Modules [lwj-i18n, lwj-modules] | `@salesforce/schema`, `@salesforce/i18n`, `@salesforce/customPermission`, `lightning/flowSupport`, `RefreshEvent` | `@salesforce/client/formFactor`, `CloseActionScreenEvent` |
 | Resources [lwj-res] | `loadScript`/`loadStyle` | ES module import of libraries |
-| Browser [lwj-global] | `setTimeout/setInterval`, `window/document`, storage, `fetch`; open a link with a created `<a>` element (`href`, `target = '_blank'`, `click()`, remove) | `window.open` |
+| Browser [lwj-global] | `setTimeout/setInterval`, `window/document`, storage, `fetch`, `XMLHttpRequest`; open a link with a created `<a>` element (`href`, `target = '_blank'`, `click()`, remove) | `window.open` |
 | Language [lwj-ts] | JavaScript | TypeScript |
 | Naming [lwj-name] | `handleXxx` event handlers, `UPPER_CASE` constants, `LBL_` label imports | `onXxx` handlers |
 | Format [lwj-fmt] | 4-space indent, single quotes | 2 spaces, double quotes |
+
+### 8. CSS and SLDS [css-*, slds-*]
+| Topic | Approved | Not approved |
+|---|---|---|
+| Class names [css-class] | kebab-case (`.header-row`) | camelCase, snake_case |
+| Units [css-unit] | `px`, `%`, `rem` | `em` |
+| Repeated values [css-var] | a custom property (`--row-height: 40px;` on `:host`) | the same value typed again |
+| Modifiers [slds-mod] | `slds-button_brand` | `slds-button--brand` |
+| Spacing [slds-space] | `slds-m-*`/`slds-p-*`, `slds-var-*`; inline `style` only when no SLDS class fits | — |
+| Icons [slds-icons] | `lightning-icon` (any sprite), `<img>`, inline SVG | Font Awesome |
+| Also approved [css-color, css-layout, css-spec, css-resp, slds-grid, slds-text] | colors: `var(--slds-g-color-*, fallback)` (best practice), `--slds-c-*`, `--lwc-*`, hex, `rgb()`/`rgba()`, names; layout: `slds-grid`/`slds-col`/`slds-size_*`/`slds-medium-size_*`, `lightning-layout`, flexbox, CSS grid, `float`, `position`; selectors: `:host`, `.slds-*` overrides, IDs, `!important`; min/max-width `@media`, `animation`/`transition`; `slds-text-*`, `slds-truncate`, `slds-scrollable`/`slds-hide`/`slds-assistive-text`, custom `font-size` | — |
+
+### 9. Jest tests [lwj-test, tst-jest]
+A Jest test is optional: the CLI placeholder test is approved. A real test mounts with `createElement()`, mocks Apex with `jest.mock('@salesforce/apex/…', () => ({ default: jest.fn() }), { virtual: true })` and pushes wired data with the adapter's `emit()`.
 
 ## Workflow
 1. Name the component after its controller; create `properties.js` first (labels, API names, constants).

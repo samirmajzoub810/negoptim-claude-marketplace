@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.15.1
+# negoptim-standards (Claude Code plugin) v1.16.0
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker and an AI reviewer. Claude fixes what an approved alternative can fix before deploying; where no approved alternative fits, it documents why and continues. Nobody waits for the Tech Lead. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
@@ -117,4 +117,4 @@ When Claude adds `@api` to an LWC JavaScript file, `global` to Apex, or a new `<
 - It knows only the approved decisions. Syntax it has no rule for is not flagged as "new".
 - Hooks run on the developer's machine and can be turned off by someone with local admin rights; CI is the gate that cannot be skipped. For company-wide enforcement, deliver the plugin through managed settings.
 - Org-change detection reads the command text. A deployment hidden in a script file with another name, or sent to the API by other means, is not recognised; managed `permissions.deny` rules close that gap.
-- No company decision yet for Testing, CSS & SLDS, Scripts & CI.
+- Scripts & CI have no company decision (the Tech Lead said on 2026-12-10 they do not need to be covered). Pending topics (constructor order, `checkCompletedBatches`, object instantiation formatting, `lwh-a11y`, LWC grid template) are in the skills or left to the surrounding code.

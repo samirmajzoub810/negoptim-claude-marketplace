@@ -32,6 +32,9 @@ Never hard-code user-facing text in HTML or JavaScript: visible UI text, button 
 4. **Import:** labels used by an LWC are imported and exported in its `properties.js` (see `negoptim-lwc`); do not import the same label separately in several component files.
 5. **Verify before finishing:** all user-facing text uses labels, the French translations exist, the metadata is consistent, and any translation you could not verify is listed in your summary. Never assume a translation is missing without checking the metadata.
 
+## New properties need confirmation [cx-mxn033u4stwx]
+Never add a new property to the metadata XML of an LWC, Apex class, trigger or other code component (`js-meta.xml`, `cls-meta.xml`, …) until the developer confirms it. Say which property and why. New labels, fields, objects or permissions that the task asks for need no extra confirmation.
+
 ## Package.xml manifest (team rule)
 Whenever metadata is added, modified, renamed or removed (Apex and LWC included), maintain a `package.xml` manifest for the task in the project's manifest folder.
 - **Name:** the ticket number when given (e.g. `W-011923.xml`), otherwise a clear name for the task (e.g. `Contract_Print_Update.xml`).

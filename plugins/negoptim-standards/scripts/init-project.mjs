@@ -25,7 +25,7 @@ const write = (rel, text) => {
     fs.writeFileSync(p, text);
     console.log(`created ${rel}`);
 };
-write('.negoptim-standards.json', JSON.stringify({ standard: 'negOptim decision snapshot 2026-12-07', owner: 'Senior Tech Lead', aiReview: 'required', rules: {} }, null, 2) + '\n');
+write('.negoptim-standards.json', JSON.stringify({ standard: 'negOptim decision snapshot 2026-12-17', owner: 'Senior Tech Lead', aiReview: 'required', rules: {} }, null, 2) + '\n');
 write('.negoptim-exceptions.json', '[]\n');
 for (const f of ['check-standards.mjs', 'apex-ast.mjs', 'undecided.mjs', 'apex-parser.bundle.mjs', 'apex-parser.LICENSE.txt']) write(`standards/${f}`, fs.readFileSync(path.join(here, f), 'utf8'));
 write('.github/workflows/negoptim-standards.yml', fs.readFileSync(path.join(here, '..', 'templates', 'negoptim-standards.yml'), 'utf8').replaceAll('__DIRS__', dirs.join(' ')));
