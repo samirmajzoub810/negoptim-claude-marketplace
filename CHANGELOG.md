@@ -4,6 +4,20 @@ All notable changes to the **negoptim-standards** plugin. Newest first. Versions
 
 To get a release: `claude plugin marketplace update negoptim`, then `claude plugin update negoptim-standards@negoptim`, then restart Claude Code. With auto-update on (see the [README](README.md)) it arrives by itself when Claude Code starts.
 
+## [1.17.0] - 2026-12-23
+**In short:** every new screen gets the same negOptim look and behavior, whatever its subject. The structure and behavior come from the display rules document of 2026-12-18 (rule families A to J); the colors and layout are the ULiT design style.
+
+### Added
+- Screen design in the LWC skill (section 10): forms and conditional fields, grouped editable tables with totals and row states, collapsible cards, history views, filters, search and multi-selection, status badges, empty values, messages, keyboard use.
+- A shared UI kit of two modules: `c/negoptimUi` (colors, sizes and all `ui-*` classes, used with `@import 'c/negoptimUi';`) and `c/negoptimUiHelper` (one formatter per data type, search, grouped columns, multi-selection, date range). The plugin adds a module to the project the first time a component imports it, and never changes an existing one.
+- Page header with ordered action buttons, KPI boxes, and filters that act only on Reset or Apply.
+- Tables fit the screen; a column is never narrower than 70px or than its longest word, and the table scrolls only when they do not fit. The total row comes first, above the rows it sums.
+- Checker warnings for new screens, shown right after an edit: about 30 design checks (`ui-kit`, `ui-table`, `ui-row`, `ui-card`, `ui-filter`, `ui-button`, `ui-badge`, `ui-format`, `ui-color`, `ui-size`, `ui-class`, `ui-override`, `ui-a11y` and others). They do not hold a deployment; `"rules": { "ui-*": "error" }` in `.negoptim-standards.json` makes them do so.
+- Checker: `@AuraEnabled` methods are static (`apx-aura`), libraries are not imported as modules (`lwj-res`); a wired function not named `get…` is a warning (`lwj-wirefn`).
+### Changed
+- The rules hand-out before an LWC edit is two messages, coding rules and screen design, because each message has a size limit.
+- The AI review does not review the plugin's own UI kit files. Each finding quotes its line and names a rule of the standard; one that cannot be proven is shown but does not hold a deployment. Design findings are advice, like the checker's.
+
 ## [1.16.0] - 2026-12-17
 **Compared with 1.15.1, in short**
 1. **More rules.** Before: Testing and CSS & SLDS were missing and 12 rules were only partly covered. Now: they are in the skills, with automatic checks for several (`System.assertEquals` is reported; use `Assert.areEqual`).

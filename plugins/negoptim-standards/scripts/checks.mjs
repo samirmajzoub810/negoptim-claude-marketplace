@@ -52,6 +52,7 @@ export function runChecker(root, { trigger = 'gate', sessionId = null, paths = n
             if (d) notes.push({ name: d[1], kind: d[2], file, line: Number(m[4]) });
             continue;
         }
+        if (m[2] === 'ui-kit' && scope.mode === 'audit') continue; // existing screens keep their look
         if (m[1] === 'ERROR') errors++;
         kept.push(line.trim());
         findings.push({ level: m[1], id: m[2], file, line: Number(m[4]), msg: m[5] });

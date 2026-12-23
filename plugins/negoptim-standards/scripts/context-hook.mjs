@@ -47,6 +47,10 @@ const debug = (msg) => { if (process.env.NEGOPTIM_HOOK_LOG) fs.appendFileSync(pr
 // Each skill is added once per session (it stays in the conversation afterwards). The record is cleared on startup,
 // /clear and compaction ("reset" mode, SessionStart hook), because after compaction the earlier copy is gone.
 const sentFile = (root) => path.join(root, '.negoptim', 'context-sent.json');
+// The screen design rules of the LWC skill are a second message ("ui" mode, its own hook entry): together with the coding
+// rules they are over the size limit of one message. Own record, because both hooks run at the same time.
+const uiSentFile = (root) => path.join(root, '.negoptim', 'context-sent-ui.json');
+const UI_BLOCK = /<!-- ui-design -->\r?\n?([\s\S]*?)<!-- \/ui-design -->\r?\n?/;
 // Skills Claude already loaded itself (Skill tool) since the last compaction: their text is in the context, so it is not sent again.
 function loadedSkills(transcript) {
     try {
@@ -61,12 +65,24 @@ try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
     const root = findRoot(input.cwd || process.cwd());
     if (!root || !skillsDir) { debug(`no project or skills (root=${root})`); process.exit(0); }
-    if (process.argv[2] === 'reset') { fs.rmSync(sentFile(root), { force: true }); process.exit(0); }
+    if (process.argv[2] === 'reset') { fs.rmSync(sentFile(root), { force: true }); fs.rmSync(uiSentFile(root), { force: true }); process.exit(0); }
     const t = input.tool_input || {};
     const file = t.file_path || '';
     if (!file) process.exit(0);
     const content = t.content || t.new_string || '';
     const session = input.session_id || 'unknown';
+    if (process.argv[2] === 'ui') {
+        if (!/\/lwc\/.+\.(js|html|css)$/.test(file.replace(/\\/g, '/'))) process.exit(0);
+        const record = uiSentFile(root);
+        if (fs.existsSync(record) && JSON.parse(fs.readFileSync(record, 'utf8')).session === session) process.exit(0);
+        if (input.transcript_path && loadedSkills(input.transcript_path).has('negoptim-lwc')) process.exit(0);
+        const rules = (UI_BLOCK.exec(readSkill('negoptim-lwc').replace(/\r/g, '')) || [])[1]?.trim(); // built files have Windows line endings, which would count against the limit
+        if (!rules || rules.length > CAP) process.exit(0);
+        stateDir(root);
+        fs.writeFileSync(record, JSON.stringify({ session }));
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `negOptim screen design (negoptim-lwc, section 10): apply it to the screen you write now.\n\n${rules}` } }));
+        process.exit(0);
+    }
     const sentRaw = fs.existsSync(sentFile(root)) ? JSON.parse(fs.readFileSync(sentFile(root), 'utf8')) : {};
     const sent = sentRaw.session === session ? sentRaw : { session, skills: [] };
     const loaded = input.transcript_path ? loadedSkills(input.transcript_path) : new Set();
@@ -81,7 +97,7 @@ try {
         // the language rules only: the generic company rules block (same in every skill) is left out to stay under the cap
         // the file list of "## References" is left out too: Claude sees it when it loads the skill itself
         // the loader CSS is left out as well (it would push the LWC skill over the cap); Claude gets it when it loads the skill
-        const body = (full ? text : mustRules(text)).replace(/<!-- loader-css -->[\s\S]*?<!-- \/loader-css -->\r?\n?/, '').replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n').replace(/\r?\n## References\r?\n[\s\S]*?(?=\r?\n## |$)/, '\n');
+        const body = (full ? text : mustRules(text)).replace(UI_BLOCK, '').replace(/<!-- loader-css -->[\s\S]*?<!-- \/loader-css -->\r?\n?/, '').replace(/\n## Company rules[\s\S]*?(?=\n## |\n### |$)/, '\n').replace(/\r?\n## References\r?\n[\s\S]*?(?=\r?\n## |$)/, '\n');
         const block = `### ${skill}${full ? '' : ' (MUST rules)'}\n${body.trim()}\n`;
         if (total + block.length > CAP) break; // never cut a skill in the middle
         parts.push(block);

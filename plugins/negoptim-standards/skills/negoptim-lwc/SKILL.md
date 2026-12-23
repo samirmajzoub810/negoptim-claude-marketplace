@@ -1,6 +1,6 @@
 ---
 name: negoptim-lwc
-description: negOptim company standard for Lightning Web Components - bundle structure with properties.js, labels, Apex calls (initData/loadData with .then), wire naming, toasts through c/appHelper, template directives, base components and slds-table, CSS and SLDS classes, Jest tests, naming and formatting. Use whenever you create or change any LWC (.js, .html, .css, js-meta.xml) in a negOptim project. Takes priority over generic LWC skills.
+description: negOptim company standard for Lightning Web Components - bundle structure with properties.js, labels, Apex calls (initData/loadData with .then), wire naming, toasts through c/appHelper, template directives, base components and slds-table, CSS and SLDS classes, screen design (forms, editable tables, collapsible cards, history views, filters, messages, empty states), Jest tests, naming and formatting. Use whenever you create or change any LWC (.js, .html, .css, js-meta.xml) in a negOptim project. Takes priority over generic LWC skills.
 ---
 
 # negOptim LWC standard
@@ -153,10 +153,71 @@ import { showNotification } from 'c/appHelper';
 ### 9. Jest tests [lwj-test, tst-jest]
 A Jest test is optional: the CLI placeholder test is approved. A real test mounts with `createElement()`, mocks Apex with `jest.mock('@salesforce/apex/…', () => ({ default: jest.fn() }), { virtual: true })` and pushes wired data with the adapter's `emit()`.
 
+<!-- ui-design -->
+### 10. Screen design [ui-*]
+Every **new** screen has the same look. An existing component keeps its look unless the ticket asks for a redesign.
+
+**Use the UI kit, no own colors, sizes or table styles:**
+- First line of the component's `.css`: `@import 'c/negoptimUi';`. Functions: `c/negoptimUiHelper`. The plugin adds both modules after your first import: never write or edit them; add them to package.xml.
+- Own CSS only for what the kit lacks, with `var(--ui-…)`; no other `ui-*` class exists.
+- Column names, statuses, limits and messages come from the ticket, never from the examples.
+
+**Screen, top to bottom** (only the blocks the ticket needs): `ui-page` > `ui-header` > `ui-kpis` > `ui-tabs` > `ui-banner-success` > `ui-legend` > `ui-alert-error` > `ui-action-bar` (sticky) or `ui-filters` > one `ui-card` per parent record, each holding `ui-scroll` > `ui-table`.
+```html
+<div class="ui-page">
+    <div class="ui-tabs" role="tablist"><button class="ui-tab" role="tab" aria-selected={isEntryTab} onclick={handleTab}>{labels.LBL_ToValidate}<span class="ui-count">{count}</span></button></div>
+    <div class="ui-legend" lwc:if={isEditable}><span class="ui-legend-item ui-legend-readonly">{labels.LBL_ReadOnly}</span><!-- also ui-legend-edit, ui-legend-ref --></div>
+    <template for:each={cards} for:item="card">
+        <section key={card.id} class="ui-card">
+            <div class={card.headerClass} data-id={card.id} onclick={handleToggleCard}>
+                <button class="ui-card-toggle" aria-expanded={card.ariaExpanded} aria-label={card.name}>{card.arrow}</button>
+                <div class="ui-card-main"><span class="ui-card-label">{labels.LBL_Name}</span><span class="ui-card-value">{card.name}</span></div>
+                <div class="ui-deadline"><span class="ui-deadline-label">{labels.LBL_ReplyBefore}</span><span class="ui-deadline-date">{card.deadline}</span> {card.progress}</div>
+            </div>
+            <div lwc:if={card.isOpen} class="ui-scroll"><table class="slds-table slds-no-row-hover ui-table">
+                <colgroup><template for:each={headers} for:item="col"><col key={col.key} style={col.style}></template></colgroup>
+                <thead>
+                    <tr><template for:each={groupCells} for:item="group"><th key={group.key} colspan={group.colspan} class={group.className} scope="colgroup">{group.label}</th></template></tr>
+                    <tr><template for:each={headers} for:item="col"><th key={col.key} class={col.headClass} scope="col">{col.label}<span lwc:if={col.required} class="ui-required"> *</span><span lwc:if={col.sub} class="ui-sub">{col.sub}</span></th></template></tr>
+                </thead>
+                <tbody>
+                    <tr class="ui-total"><td class="ui-sticky">{labels.LBL_Total}</td><td class="ui-key ui-number">{card.requestedTotal}</td><td class="ui-key ui-number">{card.quantityTotal}</td></tr>
+                    <template for:each={card.rows} for:item="row">
+                        <tr key={row.id} class={row.rowClass}>
+                            <td class="ui-col-readonly ui-sticky">{row.name}</td>
+                            <td class="ui-col-ref ui-number">{row.requestedText}</td>
+                            <td class="ui-col-edit"><lightning-input class={row.quantityClass} type="number" step="0.01" min="0" variant="label-hidden" label={labels.LBL_Quantity} placeholder={labels.LBL_ToEnter} value={row.quantity} disabled={isReadOnly} data-id={row.id} data-field="quantity" onchange={handleFieldChange}></lightning-input></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table></div>
+        </section>
+    </template>
+</div>
+```
+| Part | Rules |
+|---|---|
+| Header [ui-header] | `ui-header-main`: `ui-header-icon` (`lightning-icon`), `ui-header-object` (small), `<h2 class="ui-header-name">`; alone, a title is `<h2 class="ui-title">`. `ui-header-actions`, in this order: page actions (`<button class="ui-action ui-action-soft">` such as Export, then `ui-action ui-action-main` with `ui-action-count`, disabled at 0), New, Cancel and Save (only with unsaved changes), import/export, menu, filter toggle last |
+| KPI [ui-kpi] | Only when asked: `ui-kpi` with `ui-kpi-icon`, `ui-kpi-label`, `ui-kpi-value`; `ui-kpi-negative` below 0, `ui-kpi-review` to review; computed from the loaded rows |
+| Columns [ui-table] | Always two header rows, groups then columns, also in a small table. One definition list for entry and history: `buildColumns([{ key, label, group, weight, kind, sticky, required, sub, visible }], { groupKey: { label, color } })` → `{ headers, groupCells }`. `kind`: `readonly` (white), `edit` (amber, action columns too), `ref` (green tint: the value the entry is compared with, such as the expected quantity; also in the history). Group `color` (names only, all are ULiT greens): `slate` identity, `orange` quantities and entry, `cyan` delivery, dates and follow-up, `green` validation. Every `<td>` has the same `ui-col-*` as its header. Columns fit the screen, at least 70px each; the table is always in `ui-scroll`, which scrolls only when needed; words never break. First column `ui-sticky`. A conditional column: `visible: false` and the same `lwc:if` on its `<td>` |
+| Rows [ui-row] | On an entry screen `ui-row-ok` validated, `ui-row-error` refused; on every screen, history included, `ui-row-cancelled` for a cancelled record. In a history the badge shows the status, not the row color. Totals: first row of the `<tbody>`, above the rows it sums: `sumOrNull(rows, key)`; null shows `—` |
+| Card [ui-card] | Always with its arrow, even a single card; open at the start. Header `ui-card-header`; closed: add `ui-card-collapsed`; deadline passed and not all rows validated: add `ui-late`. Arrow `▾` open, `▸` closed; the whole bar toggles. Open/closed state kept by record id; a refused row opens its card. Entry: nearest deadline first |
+| Fields [ui-field] | Lightning base components with class `ui-field`; required and empty, or refused: add `ui-field-warn`. Read-only: `disabled`, no legend or action bar. A form outside a table: `ui-page` > `ui-alert-error` (what is missing) > `ui-panel` holding `ui-title`, a `ui-form` grid (`ui-form-wide` for a long field, `required` on required fields) and the buttons under it |
+| Conditional fields | Choice "Other": show a text field (`max-length="120"`) under the list, warn while empty. Quantity 0: dependent fields show `N/A` and are reset, comment not required. A field that becomes required changes its placeholder and gets `ui-field-warn`. Tick box: `ui-check ui-check-todo`, then `ui-check ui-check-done`; changing the value it confirms unticks it |
+| Buttons | Every `lightning-button` is in a `<div class="ui-button">` (Reset too), `variant="brand"` main, `neutral` secondary. Global send: disabled until all rows are valid, then `ui-button ui-button-ready` |
+| Row validation [ui-valid] | "Validate" checks the row: missing items → `ui-row-error`, `ui-alert-error` listing them (⛔), card opened, `showNotification`. OK → `ui-row-ok`, "✅" and a "Correct" button. Any change makes a validated row not validated and keeps the focus. `ui-action-bar`: `ui-counter` "n / N" and a help text with what is left. After sending: all read-only, `ui-banner-success` with date, counts, link to the history. Recompute totals, counters and late state after every action |
+| Values [ui-format] | Helper formats only: `formatQuantity`, `formatPrice(value, currencyCode)`, `formatLineDate`, `formatDeadline`, `formatPerson(last, first)`, `formatPeople(names, severalLabel)`, `formatZonePlace`. Never leave a cell blank; an empty value is `<span class="ui-empty-value">`: `—` not filled in, `N/A` not applicable, a "To be defined" label when reference data is missing. Different from the requested value: `ui-gap` + ⚠ + `title`. A refused "No": `ui-no` |
+| Status [ui-badge] | `ui-badge ui-badge-…`: `orange` waiting, `blue` sent or in progress, `pink` returned or refused, `cyan` confirmed, `violet` sent to another system or corrected, `green` finished, `red` cancelled; one map status → label and color, in `properties.js` |
+| History [ui-filter] | Read-only cards (no deadline, newest first) under `ui-filters`: `ui-filter ui-filter-search` first, then `ui-filter` with a `ui-filter-label`, `ui-filter-actions` with Reset (neutral) then Apply (brand), and `ui-result-count` "n of N". The list changes only on Apply or Reset: keep the edited filters apart from the applied ones. Search: `matchesSearch(row.searchText, query)`; `searchText` = `buildSearchText([...texts, quantityForms(q), dateForms(d), statusLabel])`. List options come from the rows present. Dates: `changeDateRange(range, 'from'/'to', value)` and a clear button |
+| Multi-select | `ui-multi` > `ui-multi-button` (`ui-multi-active` when filtered, `aria-expanded`) and `ui-multi-panel`: search, "Select all" (only the visible results), `ui-multi-list`, `ui-multi-footer` "n / N" and OK. State `null` = all: `isSelected`, `toggleSelection(selection, codes, checked, allCodes)`, `selectionLabel`. Enter keeps only the results found; Escape or a click outside closes |
+| Messages [ui-msg] | Toast: `showNotification`. Nothing to show or found: `ui-empty`, saying where the information is. Every action gives feedback; ✅ success, ⛔ blocked, ⚠ gap: never color alone |
+| Keyboard | Clickable = `<button>` or base component; keep `aria-expanded` / `aria-selected` up to date; a label on every field |
+<!-- /ui-design -->
+
 ## Workflow
 1. Name the component after its controller; create `properties.js` first (labels, API names, constants).
 2. Write the Apex controller with `negoptim-apex` (`initData` / `loadData`).
-3. Build the JS from `assets/component.js.template`, the HTML with the template rules above.
+3. Build the JS from `assets/component.js.template`, the HTML with the template rules and the screen design above.
 4. Create every label (`negoptim-metadata`).
 5. Run `node <this skill's base directory>/../../scripts/check-standards.mjs force-app/main/default/lwc/<name>` and fix every ERROR.
 

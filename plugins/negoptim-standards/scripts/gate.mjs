@@ -176,9 +176,9 @@ try {
         // feedback right after an edit: the findings on the changed lines of this file go to Claude, never blocking
         const r = runChecker(root, { trigger: 'edit', sessionId: input.session_id || null });
         const rel = path.relative(root, path.resolve(root, t.file_path || '')).replace(/\\/g, '/');
-        const mine = r.findings.filter((f) => f.file === rel && f.level === 'ERROR');
+        const mine = r.findings.filter((f) => f.file === rel && (f.level === 'ERROR' || f.id.startsWith('ui-')));
         if (mine.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext:
-            `negOptim check of ${path.basename(rel)} (lines changed in this session):\n${mine.map((f) => `ERROR [${f.id}] line ${f.line}: ${f.msg}`).join('\n')}\n${ADVICE}` } }));
+            `negOptim check of ${path.basename(rel)} (lines changed in this session):\n${mine.map((f) => `${f.level} [${f.id}] line ${f.line}: ${f.msg}`).join('\n')}\n${ADVICE}` } }));
         process.exit(0);
     }
     if (mode === 'post') {

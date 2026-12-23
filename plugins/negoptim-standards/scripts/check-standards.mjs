@@ -180,6 +180,8 @@ function checkApex(file, raw) {
         if (!knownSyntax.has(c.name.toLowerCase())) add('INFO', 'undecided', file, c.line, undecided.describe(c));
     }
     applyRules(APEX_RULES.filter(([, id, re]) => !(tree && TREE_PATTERNS.some((p) => re.source.includes(p)))).filter(([, id, re]) => !(isTest && id === 'apx-batch') && !(name === 'NegoptimBatch' && id === 'apx-batch') && !(isTest && id === 'dml-partial')), file, src);
+    // a method, not a wrapper property (those may be @AuraEnabled without static)
+    each(/@AuraEnabled\b(?:\s*\([^)]*\))?\s+(?:public|global)\s+(?!static\b)[\w.<>,\s]+?\s\w+\s*\(/i, src, (m) => add('ERROR', 'apx-aura', file, lineOf(src, m.index), '@AuraEnabled methods are static'));
     if (!isTest && /\bDatabase\.Batchable\b/.test(src) && !/\bBatchFactory\b/.test(src)) add('ERROR', 'apx-batch', file, 1, 'batches also implement BatchFactory');
     if (isTrigger && /\bon\s+\w+ChangeEvent\b/.test(src)) add('ERROR', 'as-cdc', file, 1, 'change event triggers are not approved');
     if (/implements\s+[^{]*\bQueueable\b/.test(src) && /System\.enqueueJob/.test(src)) add('ERROR', 'as-queue', file, 1, 'Queueable chaining is not approved');
@@ -314,6 +316,10 @@ function checkLwcJs(file, raw) {
         if (spaces.some((ns) => m[1].startsWith(`${ns}__`))) add('ERROR', 'lwc-properties', file, lineOf(src, m.index), `import ${m[1]}: leave the package prefix out of the variable name (import Template_OBJECT from '@salesforce/schema/nTemplate__Template__c')`);
     });
     checkGetterOrder(file, src);
+    // wired functions (not wired properties) are named get<Object><What>
+    each(/@wire\s*\((?:[^()]|\([^()]*\))*\)\s*(\w+)\s*\(/, src, (m) => { if (!/^get[A-Z]/.test(m[1])) add('WARN', 'lwj-wirefn', file, lineOf(src, m.index + m[0].lastIndexOf(m[1])), `wired function ${m[1]}: name it get<Object><What> (getInvoiceRecord)`); });
+    // npm-style libraries: a plain name, an own scope or a .js file. c/, lightning/ and @salesforce/ modules are fine
+    each(/^\s*import\s[^;]*?from\s+['"]((?!lwc['"]|\.)(?:[\w.-]+|@(?!salesforce\/|lwc\/)[^'"]+))['"]/m, src, (m) => add('ERROR', 'lwj-res', file, lineOf(src, m.index + m[0].indexOf('import')), `${m[1]}: libraries are loaded with loadScript from a static resource, not imported`));
     each(/^\s*(?:import|export)[^\n]*"[^"\n]*"/m, raw, (m) => add('WARN', 'lwj-fmt', file, lineOf(raw, m.index), 'use single quotes'));
     each(/^ {2}(?! )\S/m, raw, (m) => add('WARN', 'lwj-fmt', file, lineOf(raw, m.index), 'indent with 4 spaces'));
     if (!isProps) {
@@ -363,6 +369,7 @@ function checkLwcHtml(file, raw) {
 }
 
 function checkLwcBundle(dir) {
+    if (['negoptimUi', 'negoptimUiHelper'].includes(path.basename(dir))) return; // the shared UI kit
     const files = fs.readdirSync(dir);
     const name = path.basename(dir);
     if (!files.includes('properties.js') && files.some((f) => f.endsWith('.js') && !f.endsWith('.test.js'))) {
@@ -460,12 +467,15 @@ const config = (() => {
     try { return JSON.parse(fs.readFileSync(p, 'utf8') || '{}'); } catch (e) { console.log(`${p} is not valid JSON, so the check cannot run: ${e.message}`); process.exit(2); }
 })();
 const ruleSwitches = config.rules || {};
+// "ui-*" switches every rule of that family; a rule named by itself wins over its family
+const switchOf = (id) => ruleSwitches[id] ?? ruleSwitches[`${id.split('-')[0]}-*`];
 if (typeof ruleSwitches !== 'object' || Array.isArray(ruleSwitches)) { console.log('"rules" in .negoptim-standards.json must be an object: { "<decision id>": "off" | "warn" | "error" }'); process.exit(2); }
 for (const [id, v] of Object.entries(ruleSwitches)) {
     if (!['off', 'warn', 'error'].includes(v)) { console.log(`"rules": "${id}": "${v}" is not valid: use "off", "warn" or "error"`); process.exit(2); }
 }
-const knownIds = new Set(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/'[a-z]{2,4}-[a-z0-9]+'/g).map((s) => s.slice(1, -1)));
-const unknownSwitches = Object.keys(ruleSwitches).filter((id) => !knownIds.has(id));
+const readUi = () => { try { return fs.readFileSync(fileURLToPath(new URL('./ui-checks.mjs', import.meta.url)), 'utf8'); } catch { return ''; } };
+const knownIds = new Set(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/'[a-z]{2,4}-[a-z0-9]+'/g).concat(readUi().match(/'ui-[a-z0-9]+'/g) || []).map((s) => s.slice(1, -1)));
+const unknownSwitches = Object.keys(ruleSwitches).filter((id) => !knownIds.has(id) && !(id.endsWith('-*') && [...knownIds].some((k) => k.startsWith(id.slice(0, -1)))));
 
 const changed = diffRef ? diffScope(root, diffRef) : changedOnly ? await changedScope(root) : null;
 const files = [];
@@ -486,6 +496,7 @@ if (config.undecidedSyntax !== 'off' && fs.existsSync(path.join(root, '.negoptim
         projectSet = undecided.projectNames(root, dirs);
     }
 }
+const uiChecks = await import(new URL('./ui-checks.mjs', import.meta.url)).catch(() => null);
 const bundles = new Set();
 for (const f of files) {
     const raw = fs.readFileSync(f, 'utf8');
@@ -495,6 +506,7 @@ for (const f of files) {
     else if (inLwc && f.endsWith('.html')) { checkLwcHtml(f, raw); checkSldsShared(f, raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '))); bundles.add(path.dirname(f)); }
     else if (inLwc && f.endsWith('.css')) checkLwcCss(f, raw);
     else if (f.endsWith('-meta.xml')) checkXml(f, raw);
+    if (inLwc && /\.(html|css|js)$/.test(f) && !f.endsWith('.test.js')) uiChecks?.checkScreen(f, raw, (id, line, msg) => add('WARN', id, f, line, msg));
     checkPaths(f, raw);
 }
 for (const b of bundles) checkLwcBundle(b);
@@ -524,7 +536,7 @@ const inDiff = (f) => {
 let switchedOff = 0, outOfDiff = 0;
 const scoped = findings.filter((f) => {
     if (changed && !inDiff(f)) { outOfDiff++; return false; }
-    const s = ruleSwitches[f.id];
+    const s = switchOf(f.id);
     if (s === 'off') { switchedOff++; return false; }
     if (s === 'warn') f.level = 'WARN';
     if (s === 'error') f.level = 'ERROR';
