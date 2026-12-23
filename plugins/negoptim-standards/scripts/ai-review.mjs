@@ -108,7 +108,10 @@ function skillsFor(files) {
             if (/\.trigger$/.test(p) || /Trg_\w+_Handler/.test(t)) add('negoptim-apex', 'references/triggers.md');
             if (/Batchable|Queueable|Schedulable|@future|EventBus|enqueueJob/i.test(t)) add('negoptim-async');
             if (/HttpRequest|new Http\(|Messaging\.|ContentVersion|Dom\.Document|Metadata\.Operations/i.test(t)) add('negoptim-integration');
-        } else if (/\/lwc\//.test(p)) add('negoptim-lwc', 'assets/negoptimLoader.html', 'assets/negoptimLoader.css');
+        } else if (/\/lwc\//.test(p)) {
+            add('negoptim-lwc', 'assets/negoptimLoader.html', 'assets/negoptimLoader.css');
+            if (/\bui-(action-bar|legend|col-edit|col-ref|row-ok|row-error|level-late)\b|kind:\s*'(edit|ref)'/.test(t)) add('negoptim-line-validation');
+        }
         else if (/\/aura\/|\.(page|component)$/.test(p)) add('negoptim-legacy-ui');
         else add('negoptim-metadata');
     }

@@ -35,6 +35,7 @@ function checkHtml(raw, js, report) {
     const nodes = parseTemplate(raw), first = (re) => nodes.find((n) => has(n, re));
     // a class={getter} counts as the kit class when the component's code builds that class
     const wraps = (n, cls) => has(n, new RegExp(`\\b${cls}\\b`)) || (/class=\{/.test(n.attrs) && new RegExp(`\\b${cls}\\b`).test(js));
+    const coded = /\bkind:\s*'(edit|ref)'/.test(js);
     for (const n of nodes) {
         if (n.tag === 'table' && !has(n, /\bui-table\b/)) report('ui-table', n.line, 'tables use class="slds-table slds-no-row-hover ui-table"');
         if (n.tag === 'table' && has(n, /\bui-table\b/)) {
@@ -42,21 +43,26 @@ function checkHtml(raw, js, report) {
             if (rows.length < 2) report('ui-table', n.line, 'two header rows are needed: groups (groupCells of buildColumns), then columns');
             if (!contains(n, (c) => c.tag === 'td' && (has(c, /\bui-sticky\b/) || (/class=\{/.test(c.attrs) && /\bsticky\b/.test(js))) && !inside(c, (p) => has(p, /\bui-total\b/)))) report('ui-table', n.line, 'the first column has class ui-sticky');
             if (!inside(n, (p) => has(p, /\bui-scroll\b/))) report('ui-table', n.line, 'put the table in <div class="ui-scroll">: it scrolls only when the columns do not fit at 70px');
+            const card = inside(n, (p) => has(p, /\bui-card\b(?!-)/));
+            if (card && inside(card, (p) => p.tag === 'template' && has(p, /for:each/))) report('ui-level', n.line, 'one table for all groups, not one table per parent record: group rows from buildGroupRows (ui-level)');
             const body = nodes.find((x) => x.tag === 'tbody' && inside(x, (p) => p === n)), total = body && nodes.find((r) => r.tag === 'tr' && has(r, /\bui-total\b/) && inside(r, (p) => p === body));
             if (total && body.children[0] !== total) report('ui-table', total.line, 'the total row is the first row of the <tbody>, above the rows it sums');
         }
-        if (n.tag === 'td' && inside(n, (p) => p.tag === 'table' && has(p, /\bui-table\b/)) && !has(n, /\bui-col-|class=\{|colspan/)
-            && !inside(n, (p) => p.tag === 'tr' && has(p, /\bui-total\b/))) report('ui-table', n.line, 'every <td> has the ui-col-readonly, ui-col-edit or ui-col-ref class of its column');
+        // the column code (read-only, to fill in, reference) comes with negoptim-line-validation
+        if (coded && n.tag === 'td' && inside(n, (p) => p.tag === 'table' && has(p, /\bui-table\b/)) && !has(n, /\bui-col-|class=\{|colspan/)
+            && !inside(n, (p) => p.tag === 'tr' && (has(p, /\bui-(total|level)\b/) || has(p, /isGroup/)))) report('ui-table', n.line, 'every <td> has the ui-col-readonly, ui-col-edit or ui-col-ref class of its column');
         if (n.tag === 'lightning-button' && !inside(n, (p) => wraps(p, 'ui-button'))) report('ui-button', n.line, 'put the button in <div class="ui-button">');
         if (/\bstyle="[^"]*(#[0-9a-f]{3,8}\b|rgba?\(|\bcolor\s*:|background)/i.test(n.attrs)) report('ui-color', n.line, 'no color in an inline style: use a ui-* class');
         if (n.tag === 'lightning-badge' || has(n, /\bslds-(badge|theme_)/)) report('ui-badge', n.line, 'a status is <span class="ui-badge ui-badge-…">');
         if (/^(div|span|td|tr|li|p)$/.test(n.tag) && has(n, /\bonclick=/) && !contains(n, (c) => /^(button|a|input)$/.test(c.tag) || c.tag.startsWith('lightning-')))
             report('ui-a11y', n.line, `<${n.tag} onclick> cannot be used with the keyboard: use a <button>`);
-        if (n.tag === 'button' && has(n, /\bui-(card-toggle|multi-button)\b/) && !has(n, /aria-expanded/)) report('ui-a11y', n.line, 'the button needs aria-expanded');
+        if (n.tag === 'button' && has(n, /\bui-(card-toggle|level-toggle|multi-button)\b/) && !has(n, /aria-expanded/)) report('ui-a11y', n.line, 'the button needs aria-expanded');
         if (n.tag === 'button' && has(n, /\bui-tab\b/) && !has(n, /aria-selected/)) report('ui-a11y', n.line, 'the tab needs aria-selected');
     }
     const need = (when, what, id, msg) => { const n = first(when); if (n && !first(what)) report(id, n.line, msg); };
-    need(/\bui-card\b(?!-)/, /\bui-card-toggle\b/, 'ui-card', 'a card has its arrow: <button class="ui-card-toggle" aria-expanded={…}> in the header');
+    need(/\bui-card-header\b/, /\bui-card-toggle\b/, 'ui-card', 'a header that opens and closes has its arrow: <button class="ui-card-toggle" aria-expanded={…}>');
+    const grid = first(/\bui-table\b/);
+    if (grid && /\bbuildGroupRows\b/.test(js) && !first(/\bui-level-toggle\b/)) report('ui-level', grid.line, 'a group row has its arrow: <button class="ui-level-toggle" aria-expanded={…}>');
     need(/\bui-col-edit\b/, /\bui-legend\b/, 'ui-legend', 'an editable table has the ui-legend above it (hidden when read-only)');
     need(/\bui-filters\b/, /\bui-result-count\b/, 'ui-filter', 'the filter bar shows how many results are displayed: ui-result-count');
     need(/\bui-filters\b/, /\bui-filter-actions\b/, 'ui-filter', 'the filter bar ends with ui-filter-actions: Reset, then Apply. The list changes only on Apply or Reset');
@@ -107,6 +113,8 @@ export function checkScreen(file, raw, report) {
         return;
     }
     const css = read(path.join(dir, `${name}.css`));
+    // a table managed by the grid settings brings its own template and styles (negoptim-lwc, section 10)
+    if (/from\s+['"](?:c|Negoptim)\/gridSettingsPlugin['"]/.test(fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => read(path.join(dir, f))).join('\n'))) return;
     const hasKit = /@import\s+['"]c\/negoptimUi['"]/.test(css);
     if (!hasKit) {
         // line 1, so it is reported for new screens only

@@ -8,10 +8,12 @@ To get a release: `claude plugin marketplace update negoptim`, then `claude plug
 **In short:** every new screen gets the same negOptim look and behavior, whatever its subject. The structure and behavior come from the display rules document of 2026-12-18 (rule families A to J); the colors and layout are the ULiT design style.
 
 ### Added
-- Screen design in the LWC skill (section 10): forms and conditional fields, grouped editable tables with totals and row states, collapsible cards, history views, filters, search and multi-selection, status badges, empty values, messages, keyboard use.
-- A shared UI kit of two modules: `c/negoptimUi` (colors, sizes and all `ui-*` classes, used with `@import 'c/negoptimUi';`) and `c/negoptimUiHelper` (one formatter per data type, search, grouped columns, multi-selection, date range). The plugin adds a module to the project the first time a component imports it, and never changes an existing one.
+- Screen design in the LWC skill (section 10), the ULiT standard: header, KPI boxes, forms, tables with up to 3 group levels, totals in the group rows, history views, filters, search and multi-selection, status badges, empty values, messages, keyboard use. Decimals follow the scale of each field.
+- New skill `negoptim-line-validation`, for screens where lines are validated one by one and sent together: read-only / to fill in / reference colors with their legend, checks of a line, sending bar, deadlines and overdue groups. It only adds to the ULiT standard.
+- A shared UI kit of two modules: `c/negoptimUi` (colors, sizes and all `ui-*` classes, used with `@import 'c/negoptimUi';`) and `c/negoptimUiHelper` (one formatter per data type, search, grouped columns, group levels, multi-selection, date range). The plugin adds a module to the project the first time a component imports it, and never changes an existing one.
 - Page header with ordered action buttons, KPI boxes, and filters that act only on Reset or Apply.
-- Tables fit the screen; a column is never narrower than 70px or than its longest word, and the table scrolls only when they do not fit. The total row comes first, above the rows it sums.
+- Grid settings: used only when the ticket says the table is managed by them; the table then keeps their styles and picklist options, and the design checks leave that component alone.
+- Tables fit the screen; a column is never narrower than 70px or than its longest word, and the table scrolls only when they do not fit. Totals are above the rows they sum.
 - Checker warnings for new screens, shown right after an edit: about 30 design checks (`ui-kit`, `ui-table`, `ui-row`, `ui-card`, `ui-filter`, `ui-button`, `ui-badge`, `ui-format`, `ui-color`, `ui-size`, `ui-class`, `ui-override`, `ui-a11y` and others). They do not hold a deployment; `"rules": { "ui-*": "error" }` in `.negoptim-standards.json` makes them do so.
 - Checker: `@AuraEnabled` methods are static (`apx-aura`), libraries are not imported as modules (`lwj-res`); a wired function not named `get…` is a warning (`lwj-wirefn`).
 ### Changed

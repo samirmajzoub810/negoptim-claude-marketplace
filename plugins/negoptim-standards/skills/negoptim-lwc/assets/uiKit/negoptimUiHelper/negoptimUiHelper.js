@@ -13,11 +13,11 @@ const datePart = (value, options) =>
     new Intl.DateTimeFormat(LOCALE, { timeZone: isDay(value) ? 'UTC' : TIME_ZONE, ...options }).format(new Date(value));
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
 
-// E1: always 2 decimals
-const formatQuantity = value => (isBlank(value) ? ''
-    : new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value));
-const formatPrice = (value, currencyCode) => (isBlank(value) ? ''
-    : new Intl.NumberFormat(LOCALE, { style: 'currency', currency: currencyCode, minimumFractionDigits: 2 }).format(value));
+// decimals follow the scale of the field; without a scale the number keeps its own decimals, 2 at most
+const digits = scale => (isBlank(scale) ? { minimumFractionDigits: 0, maximumFractionDigits: 2 } : { minimumFractionDigits: scale, maximumFractionDigits: scale });
+const formatQuantity = (value, scale) => (isBlank(value) ? '' : new Intl.NumberFormat(LOCALE, digits(scale)).format(value));
+const formatPrice = (value, currencyCode, scale = 2) => (isBlank(value) ? ''
+    : new Intl.NumberFormat(LOCALE, { style: 'currency', currency: currencyCode, ...digits(scale) }).format(value));
 // E2: Lun 22/12/26
 const formatLineDate = value => (isBlank(value) ? ''
     : `${capitalize(datePart(value, { weekday: 'short' })).replace('.', '')} ${datePart(value, { day: '2-digit', month: '2-digit', year: '2-digit' })}`);
@@ -49,7 +49,8 @@ const sumOrNull = (rows, key) => {
 
 // I2: no accents, no case, words combined with AND, every written form of a value
 const normalizeText = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u00a0\u202f]/g, ' ').toLowerCase();
-const quantityForms = value => (isBlank(value) ? [] : [value, String(value).replace('.', ','), formatQuantity(value), formatQuantity(value).replace(/\s/g, '')]);
+const quantityForms = (value, scale) => (isBlank(value) ? []
+    : [value, String(value).replace('.', ','), ...[formatQuantity(value, scale), formatQuantity(value, 2)].flatMap(text => [text, text.replace(/\s/g, '')])]);
 const dateForms = value => (isBlank(value) ? []
     : [value, formatLineDate(value), formatDeadline(value), datePart(value, { day: 'numeric', month: 'long', year: 'numeric' })]);
 const buildSearchText = values => normalizeText(values.flat().filter(value => !isBlank(value)).join(' | '));
@@ -77,6 +78,29 @@ const buildColumns = (columns, groups) => {
     return { headers, groupCells };
 };
 
+// Group levels in one table: rows under their groups, as one flat list for the <tbody>.
+// levels = [{ id: row => row.supplierId, label: row => row.supplierName }], 1 to 3; sums = keys to total; closed = keys of closed groups
+const buildGroupRows = (rows, levels, { sums = [], closed = [] } = {}) => {
+    const walk = (items, depth, path) => {
+        if (depth === levels.length) return items.map(row => ({ key: `row-${row.id}`, isGroup: false, row }));
+        const groups = new Map();
+        items.forEach(row => {
+            const id = levels[depth].id(row);
+            groups.set(id, [...(groups.get(id) || []), row]);
+        });
+        return [...groups].flatMap(([id, members]) => {
+            const key = `${path}/${id}`;
+            const isOpen = !closed.includes(key);
+            const group = {
+                key, isGroup: true, isOpen, ariaExpanded: String(isOpen), arrow: isOpen ? '▾' : '▸', rowClass: `ui-level ui-level-${depth + 1}`,
+                label: levels[depth].label(members[0]), rows: members, totals: Object.fromEntries(sums.map(sum => [sum, sumOrNull(members, sum)]))
+            };
+            return isOpen ? [group, ...walk(members, depth + 1, key)] : [group];
+        });
+    };
+    return walk(rows, 0, '');
+};
+
 // I5: selection = null (all) or an array of codes; back to null when everything is ticked
 const compactSelection = (codes, allCodes) => (allCodes.every(code => codes.includes(code)) ? null : allCodes.filter(code => codes.includes(code)));
 const isSelected = (selection, code) => selection === null || selection.includes(code);
@@ -101,5 +125,5 @@ const changeDateRange = (range, field, value) => {
 export {
     formatQuantity, formatPrice, formatLineDate, formatDeadline, formatPerson, formatPeople, formatZonePlace, sumOrNull,
     normalizeText, quantityForms, dateForms, buildSearchText, matchesSearch,
-    buildColumns, isSelected, toggleSelection, selectionLabel, changeDateRange
+    buildColumns, buildGroupRows, isSelected, toggleSelection, selectionLabel, changeDateRange
 };

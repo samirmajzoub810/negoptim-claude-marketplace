@@ -137,10 +137,12 @@
 
 /* C grouped table: each cell draws its right and bottom line, the card draws the frame.
    Columns share the width; none is narrower than 70px or than its longest word, and ui-scroll scrolls when they do not fit */
-.ui-scroll { overflow-x: auto; border-radius: 0 0 calc(var(--ui-radius) - 1px) calc(var(--ui-radius) - 1px); }
+.ui-scroll { overflow-x: auto; border-radius: calc(var(--ui-radius) - 1px); }
+.ui-card-header + .ui-scroll { border-radius: 0 0 calc(var(--ui-radius) - 1px) calc(var(--ui-radius) - 1px); }
 .ui-table { width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: var(--ui-size-table); }
 .ui-table th, .ui-table td { height: auto; padding: 0.3rem 0.5rem; border: 0 solid var(--ui-line); border-width: 0 1px 1px 0; color: var(--ui-text-cell); line-height: 1.35; text-align: left; vertical-align: middle; white-space: normal; overflow-wrap: normal; word-break: normal; }
 .ui-table th.ui-col-readonly, .ui-table th.ui-col-edit, .ui-table th.ui-col-ref, .ui-table tbody td { min-width: 70px; }
+.ui-table td { background: var(--ui-readonly-cell); }
 .ui-table tr > :last-child { border-right-width: 0; }
 .ui-table tbody tr:last-child td { border-bottom-width: 0; }
 .ui-table tbody tr:last-child td:first-child { border-bottom-left-radius: calc(var(--ui-radius) - 1px); }
@@ -172,6 +174,21 @@
 .ui-table .ui-row-cancelled td:first-child { text-decoration: line-through; }
 .ui-table .ui-total td { border-bottom: 2px solid var(--ui-total-line); background: var(--ui-total-bg); color: var(--ui-total-text); font-size: var(--ui-size-head); font-weight: 700; }
 .ui-table .ui-total td.ui-key { font-size: var(--ui-size-table); font-weight: 800; font-variant-numeric: tabular-nums; }
+
+/* group levels: rows grouped in one table, each group row carries its totals */
+.ui-table .ui-level { cursor: pointer; }
+.ui-table .ui-level td { padding: 0.4rem 0.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ui-table .ui-level-1 td { border-color: var(--ui-accent-band); background: var(--ui-accent-band); color: var(--ui-surface); }
+.ui-table .ui-level-2 td { background: color-mix(in srgb, var(--ui-accent) 10%, white); color: var(--ui-accent-dark); }
+.ui-table .ui-level-3 td { background: color-mix(in srgb, var(--ui-accent) 4%, white); color: var(--ui-accent-dark); font-weight: 600; }
+.ui-table .ui-level-late td { border-color: var(--ui-late); background: var(--ui-late); }
+.ui-level-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
+.ui-level-2 .ui-level-name { padding-left: 1rem; }
+.ui-level-3 .ui-level-name { padding-left: 2rem; }
+.ui-level-toggle { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; line-height: 24px; cursor: pointer; }
+.ui-page .ui-level-1 .ui-level-toggle:focus-visible { outline-color: var(--ui-surface); }
+.ui-level-info { padding: 0.1rem 0.5rem; border-radius: var(--ui-radius-pill); background: var(--ui-surface); color: var(--ui-text); font-size: var(--ui-size-head); font-weight: 600; }
+.ui-level-late .ui-level-info { color: var(--ui-late-text); }
 
 /* B3, B4 fields: classes for lightning-input, lightning-combobox, lightning-textarea */
 .ui-field { --slds-c-input-color-border: var(--ui-field-border); --slds-c-input-radius-border: var(--ui-radius-field); --slds-c-input-color-border-focus: var(--ui-accent); --slds-c-input-shadow-focus: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 25%, transparent); --slds-c-textarea-color-border: var(--ui-field-border); --slds-c-textarea-radius-border: var(--ui-radius-field); display: block; font-size: var(--ui-size-table); }
