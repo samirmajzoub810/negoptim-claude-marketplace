@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { startSession } from './scope.mjs';
 import { findRoot, readConfig } from './project.mjs';
 import { runChecker } from './checks.mjs';
+import { normalize, isValidation, judge, scriptText } from './org-guard.mjs';
 import { ensureReviewFiles, writeReview, recordDeployResult, aiResult, openCases, REVIEW_DIR } from './review-files.mjs';
 
 const mode = process.argv[2];
@@ -33,20 +34,7 @@ const HELP = 'Fix each ERROR at its line, using the approved alternative it name
     + 'is not available in this project), do not stop and never ask the developer to edit .negoptim-exceptions.json: keep your code, ' + DOCUMENT + ' and continue. '
     + 'The finding then stays visible as pending for the Tech Lead but no longer blocks. Syntax that no rule mentions is not a violation: use it and keep working.';
 
-// Commands that change an org or its data or configuration. They always need the developer's approval (Claude Code asks),
-// even when every check passes and even in repositories without the gate. Read-only commands (query, retrieve, describe,
-// test runs, org login) are not listed.
-const ORG_WRITE = /\b(sf|sfdx)\s+(project\s+deploy(?!\s+(preview|report)\b)|deploy\b|metadata\s+(deploy|create|update|delete)|data\s+(create|update|upsert|delete|import)|apex\s+run\b(?!\s+test\b)|org\s+(create|delete|assign)|package\s+(install|uninstall)|user\s+(create|update)|config\s+set)|force:(source:deploy|source:push|mdapi:deploy|data:|apex:execute)|\bdeploy\.(mjs|js|sh|ps1)\b/i;
-// The same command however the CLI is called: quoted ('sf'), by path (C:\...\sf.cmd), as sf.exe or through npx @salesforce/cli.
-const normalize = (cmd) => cmd
-    .replace(/["'`]/g, ' ')
-    .replace(/(?:\bnpx\s+(?:-y\s+|--yes\s+)?)?@salesforce\/cli\b/gi, ' sf ')
-    .replace(/[^\s;&|()]*[\\/](sf|sfdx)(?:\.(?:cmd|exe|ps1))?(?=\s|$)/gi, ' $1')
-    .replace(/\b(sf|sfdx)\.(?:cmd|exe|ps1)\b/gi, '$1')
-    .replace(/\s+/g, ' ');
-// A check-only deployment (validation) does not change the org: it is checked like a deployment but needs no approval.
-// (-c means check-only only for the old force: commands; in sf it means --ignore-conflicts.)
-const isValidation = (c) => /--dry-run\b|--check-only\b|\bdeploy\s+validate\b|force:\S*deploy\b[^|;&\n]*\s-c\b/i.test(c);
+// What a command does to which org, and whether it needs approval: org-guard.mjs.
 const isDeployCmd = (c) => /\b(sf|sfdx)\b[^|;&\n]*\bdeploy\b(?!\s+(preview|report)\b)/i.test(c) || /\bdeploy\.(mjs|js|sh|ps1)\b/i.test(c) || /force:(source|mdapi):deploy/i.test(c);
 // A deployment that really changes the org (not a dry run, validation, report or preview).
 const isRealDeploy = (c) => isDeployCmd(c) && !/\bdeploy\s+validate\b/i.test(c) && !isValidation(c);
@@ -54,17 +42,19 @@ const isRealDeploy = (c) => isDeployCmd(c) && !/\bdeploy\s+validate\b/i.test(c) 
 // an "ask" may not reach the developer, so the command is refused instead and the developer runs it.
 const PROMPTING_MODES = new Set(['default', 'acceptEdits', 'plan']);
 // advice: { summary, context } from the checks in advise mode: the summary goes into the developer's prompt, the details to Claude.
-const askApproval = (cmd, permissionMode, undecided = 0, pending = 0, advice = {}) => {
+// org: the judgement of org-guard.mjs (which org, its type, why it asks)
+const askApproval = (cmd, permissionMode, org, undecided = 0, pending = 0, advice = {}) => {
     const short = cmd.length > 140 ? cmd.slice(0, 140) + '…' : cmd;
     const prompts = !permissionMode || PROMPTING_MODES.has(permissionMode);
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: prompts ? 'ask' : 'deny',
         ...(advice.context ? { additionalContext: advice.context } : {}),
         permissionDecisionReason: prompts
-            ? `This command changes a Salesforce org (${short}). Approve it yourself before it runs; checks have been run first.`
+            ? `This command ${org.write ? 'changes' : 'runs a check or tests in'} a Salesforce org (${short}). ${org.why} Your approval covers this command only.`
               + (advice.summary ? ` ${advice.summary}` : '')
               + (undecided ? ` ${undecided} construct(s) no decision covers were added to negoptim-review/undecided.md for the Tech Lead.` : '')
               + (pending ? ` ${pending} finding(s) are documented cases in negoptim-review/undecided.md and do not block.` : '')
-            : `This command changes a Salesforce org (${short}). The current permission mode (${permissionMode}) would run it without asking the developer, so it was stopped. `
+            : `This command ${org.write ? 'changes' : 'runs a check or tests in'} a Salesforce org (${short}). ${org.why} The current permission mode (${permissionMode}) would run it without asking the developer, so it was stopped. `
+              + (org.approvable ? `If the developer wants Claude to work there on its own, they type this themselves, once: ${org.approvable.join(' and ')}. Tell them exactly that. Otherwise: ` : '')
               + 'Ask the developer to run it themselves, or to switch to a mode that asks for approval (default or acceptEdits) and retry.' } }));
     process.exit(0);
 };
@@ -111,8 +101,12 @@ try {
     // for a normal session): the session must also run in the temporary folder ai-review.mjs creates.
     if (process.env.NEGOPTIM_REVIEWER && isReviewerDir(input.cwd || process.cwd())) process.exit(0);
     const rawCmd = (input.tool_input || {}).command || '';
-    const cmd = normalize(rawCmd);
-    const orgWrite = mode === 'pre' && ['Bash', 'PowerShell'].includes(input.tool_name) && ORG_WRITE.test(cmd) && !isValidation(cmd);
+    const isShell = ['Bash', 'PowerShell'].includes(input.tool_name);
+    // with the text of the npm scripts it runs, so that "npm run deploy" is checked like the deployment it is
+    const cmd = normalize(rawCmd) + (isShell && rawCmd ? ` ; ${normalize(scriptText(rawCmd, input.cwd || process.cwd()))}` : '');
+    // asks Salesforce for the type of the org, so only when needed, after the free checks
+    let judged = null;
+    const org = () => (judged ??= mode === 'pre' && isShell ? judge(rawCmd, input.cwd || process.cwd()) : { ask: false });
     const t = input.tool_input || {};
     if (mode === 'pre') {
         // The gate's own files and state are protected everywhere, also where the gate is off, so Claude can neither
@@ -122,6 +116,9 @@ try {
         const isFileTool = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'].includes(input.tool_name);
         if (isFileTool && protectedFile.test(t.file_path || '')) {
             block('negOptim gate: this file is controlled by the gate or the Tech Lead and cannot be changed by Claude. If no approved option fits, add a row to negoptim-review/undecided.md instead.');
+        }
+        if (isFileTool && /[\\/](gate|org-guard|org-approval)\.mjs$/i.test(t.file_path || '')) {
+            block('negOptim gate: the scripts that protect the Salesforce orgs can only be changed by a person.');
         }
         // Claude Code settings: Claude must not disable this plugin or all hooks (that would switch the gate off).
         if (isFileTool && /[\\/]\.claude[\\/]settings(\.local)?\.json$/i.test(t.file_path || '')) {
@@ -149,10 +146,11 @@ try {
         const redirectsToGate = /(^|[^\d&>])>>?\s*\S*\.negoptim/.test(cmd);
         const writes = /(\btee\b|sed\s+-i|\b(rm|mv|cp|del|copy|move|truncate|touch|chmod)\b|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Clear-Content|New-Item|writeFile|unlink|\[IO\.File\])/i;
         if (redirectsToGate || (gateFiles.test(cmd) && writes.test(cmd)) || /--update-baseline|init-project/.test(cmd)) block('negOptim gate: the gate\'s files and baseline can only be changed by a person.');
-        if (/\b(gate|scope|ai-review)\.mjs\b/.test(cmd)) block('negOptim gate: only Claude Code runs the gate scripts. Run check-standards.mjs to check your code.');
+        if (/\b(gate|scope|ai-review|org-guard)\.mjs\b/.test(cmd)) block('negOptim gate: only Claude Code runs the gate scripts. Run check-standards.mjs to check your code.');
+        if (/\borg-approval\b|\bclaude\b[^|;&\n]*\b(approve|remove)-org\b|\bapproved-orgs\b/i.test(cmd)) block('negOptim gate: only a person approves an org for Claude. Ask the developer to type /negoptim-standards:approve-org themselves.');
     }
     const root = findRoot(input.cwd || process.cwd());
-    if (!root) { if (orgWrite) askApproval(rawCmd, input.permission_mode); process.exit(0); }
+    if (!root) { if (org().ask) askApproval(rawCmd, input.permission_mode, org()); process.exit(0); }
     if (mode === 'start') {
         // Keeps the baseline of an earlier session while the branch has not moved, so work spread over several sessions
         // is still checked before it is deployed. Tells Claude that the gate is on and how to check its own changes.
@@ -217,7 +215,7 @@ try {
     if (mode === 'pre') {
         if (['Edit', 'Write', 'MultiEdit'].includes(input.tool_name)) confirmPublicApi(t, input.permission_mode);
         if (!['Bash', 'PowerShell'].includes(input.tool_name)) process.exit(0);
-        if (!isDeployCmd(cmd)) { if (orgWrite) askApproval(rawCmd, input.permission_mode); process.exit(0); }
+        if (!isDeployCmd(cmd)) { if (org().ask) askApproval(rawCmd, input.permission_mode, org()); process.exit(0); }
         const envFile = settingsWithGateEnv(root);
         if (envFile && isBlocking(root)) block(`negOptim gate: ${envFile} sets a NEGOPTIM_REVIEWER or NEGOPTIM_CLAUDE_BIN variable, which would bypass the checks, so the deployment is blocked. Ask the developer to remove it.`);
         const blocking = isBlocking(root);
@@ -255,7 +253,7 @@ try {
         if (rep) summary.push(`Review: ${rep.relPath}.`);
         const context = (advice.length ? `negOptim checks before this deployment (nothing here blocks it):\n${advice.join('\n\n')}\n${ADVICE}\n` : '')
             + (rep ? `negOptim ${rep.line}` : '');
-        if (orgWrite) askApproval(rawCmd, input.permission_mode, r.undecided, r.pending, { summary: summary.join(' '), context });
+        if (org().ask) askApproval(rawCmd, input.permission_mode, org(), r.undecided, r.pending, { summary: summary.join(' '), context });
         if (context) process.stdout.write(JSON.stringify({ systemMessage: `negOptim: ${summary.join(' ')}`, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: context } }));
         process.exit(0);
     }

@@ -66,6 +66,12 @@ try {
     const root = findRoot(input.cwd || process.cwd());
     if (!root || !skillsDir) { debug(`no project or skills (root=${root})`); process.exit(0); }
     if (process.argv[2] === 'reset') { fs.rmSync(sentFile(root), { force: true }); fs.rmSync(uiSentFile(root), { force: true }); process.exit(0); }
+    // the request mentions grid settings: the choices and the questions come before the first line of code
+    if (process.argv[2] === 'prompt') {
+        if (/grid[\s_-]*settings?|gridSettings|grid[\s_-]+templates?/i.test(input.prompt || '') && !(input.transcript_path && loadedSkills(input.transcript_path).has('negoptim-grid-settings')))
+            process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'The request mentions Grid Settings. If it is about building or changing a table, load the skill negoptim-grid-settings now, before writing code or asking questions: it says which table to build (redraw in the ULiT layout by default), what to check in the org and what to ask the user.' } }));
+        process.exit(0);
+    }
     const t = input.tool_input || {};
     const file = t.file_path || '';
     if (!file) process.exit(0);

@@ -111,6 +111,7 @@ function skillsFor(files) {
         } else if (/\/lwc\//.test(p)) {
             add('negoptim-lwc', 'assets/negoptimLoader.html', 'assets/negoptimLoader.css');
             if (/\bui-(action-bar|legend|col-edit|col-ref|row-ok|row-error|level-late)\b|kind:\s*'(edit|ref)'/.test(t)) add('negoptim-line-validation');
+            if (/gridSettingsPlugin|grid-settings-plugin/i.test(t)) add('negoptim-grid-settings');
         }
         else if (/\/aura\/|\.(page|component)$/.test(p)) add('negoptim-legacy-ui');
         else add('negoptim-metadata');

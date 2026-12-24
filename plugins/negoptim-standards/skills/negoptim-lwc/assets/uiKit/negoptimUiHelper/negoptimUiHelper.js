@@ -18,10 +18,11 @@ const digits = scale => (isBlank(scale) ? { minimumFractionDigits: 0, maximumFra
 const formatQuantity = (value, scale) => (isBlank(value) ? '' : new Intl.NumberFormat(LOCALE, digits(scale)).format(value));
 const formatPrice = (value, currencyCode, scale = 2) => (isBlank(value) ? ''
     : new Intl.NumberFormat(LOCALE, { style: 'currency', currency: currencyCode, ...digits(scale) }).format(value));
-// E2: Lun 22/12/26
-const formatLineDate = value => (isBlank(value) ? ''
-    : `${capitalize(datePart(value, { weekday: 'short' })).replace('.', '')} ${datePart(value, { day: '2-digit', month: '2-digit', year: '2-digit' })}`);
-// E3: Mardi 22/12/2026 à 10h30
+// dates in lists, short as on the reference screen: 22/12/2026, with the time 22/12/2026 10:30
+const SHORT_DAY = { day: '2-digit', month: '2-digit', year: 'numeric' };
+const formatLineDate = value => (isBlank(value) ? '' : datePart(value, SHORT_DAY));
+const formatLineDateTime = value => (isBlank(value) ? '' : `${formatLineDate(value)}${isDay(value) ? '' : ` ${datePart(value, { hour: '2-digit', minute: '2-digit' })}`}`);
+// E3, for a deadline only: Mardi 22/12/2026 à 10h30
 const formatDeadline = value => {
     if (isBlank(value)) return '';
     const day = `${capitalize(datePart(value, { weekday: 'long' }))} ${datePart(value, { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
@@ -52,12 +53,12 @@ const normalizeText = text => String(text ?? '').normalize('NFD').replace(/[\u03
 const quantityForms = (value, scale) => (isBlank(value) ? []
     : [value, String(value).replace('.', ','), ...[formatQuantity(value, scale), formatQuantity(value, 2)].flatMap(text => [text, text.replace(/\s/g, '')])]);
 const dateForms = value => (isBlank(value) ? []
-    : [value, formatLineDate(value), formatDeadline(value), datePart(value, { day: 'numeric', month: 'long', year: 'numeric' })]);
+    : [value, formatLineDate(value), datePart(value, { ...SHORT_DAY, year: '2-digit' }), formatDeadline(value), datePart(value, { day: 'numeric', month: 'long', year: 'numeric' })]);
 const buildSearchText = values => normalizeText(values.flat().filter(value => !isBlank(value)).join(' | '));
 const matchesSearch = (searchText, query) => normalizeText(query).split(/\s+/).filter(Boolean).every(word => searchText.includes(word));
 
 // C1, C2, C4, C5: columns = [{ key, label, group, weight, kind: 'readonly'|'edit'|'ref', sticky, required, sub, visible }]
-// groups = { groupKey: { label, color: 'slate'|'orange'|'cyan'|'green' } }
+// groups = { groupKey: { label, color: 'slate'|'orange'|'cyan'|'green' } }, only when the ticket asks for groups of columns (then a first header row shows groupCells)
 const buildColumns = (columns, groups) => {
     const shown = columns.filter(column => column.visible !== false);
     const totalWeight = shown.reduce((total, column) => total + column.weight, 0);
@@ -67,7 +68,7 @@ const buildColumns = (columns, groups) => {
         headClass: `ui-col-${column.kind || 'readonly'}${column.sticky ? ' ui-sticky' : ''}`
     }));
     const groupCells = [];
-    shown.forEach(column => {
+    if (groups) shown.forEach(column => {
         const last = groupCells[groupCells.length - 1];
         if (last && last.group === column.group) {
             last.colspan += 1;
@@ -92,7 +93,7 @@ const buildGroupRows = (rows, levels, { sums = [], closed = [] } = {}) => {
             const key = `${path}/${id}`;
             const isOpen = !closed.includes(key);
             const group = {
-                key, isGroup: true, isOpen, ariaExpanded: String(isOpen), arrow: isOpen ? '▾' : '▸', rowClass: `ui-level ui-level-${depth + 1}`,
+                key, isGroup: true, isOpen, ariaExpanded: String(isOpen), icon: isOpen ? 'utility:chevrondown' : 'utility:chevronright', rowClass: `ui-level ui-level-${depth + 1}`,
                 label: levels[depth].label(members[0]), rows: members, totals: Object.fromEntries(sums.map(sum => [sum, sumOrNull(members, sum)]))
             };
             return isOpen ? [group, ...walk(members, depth + 1, key)] : [group];
@@ -123,7 +124,7 @@ const changeDateRange = (range, field, value) => {
 };
 
 export {
-    formatQuantity, formatPrice, formatLineDate, formatDeadline, formatPerson, formatPeople, formatZonePlace, sumOrNull,
+    formatQuantity, formatPrice, formatLineDate, formatLineDateTime, formatDeadline, formatPerson, formatPeople, formatZonePlace, sumOrNull,
     normalizeText, quantityForms, dateForms, buildSearchText, matchesSearch,
     buildColumns, buildGroupRows, isSelected, toggleSelection, selectionLabel, changeDateRange
 };

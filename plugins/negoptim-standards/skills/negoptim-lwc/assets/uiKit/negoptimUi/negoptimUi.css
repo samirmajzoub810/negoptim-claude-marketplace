@@ -18,10 +18,12 @@
     --ui-line: #E3EBEB;
     --ui-field-border: #C9C9C9;
     --ui-filter-border: #DFE6E3;
-    --ui-text: #1F2A4A;
+    --ui-text: #181818;
+    --ui-text-head: #444444;
+    --ui-button-text: #374151;
     --ui-text-soft: #6B7280;
     --ui-text-muted: #4B5563;
-    --ui-text-cell: #374151;
+    --ui-text-cell: #181818;
     --ui-late: color-mix(in srgb, var(--ui-red) 75%, black);
     --ui-late-text: #B42318;
     --ui-tab-line: var(--ui-accent);
@@ -69,7 +71,7 @@
 }
 
 /* page and blocks: one white rounded card */
-.ui-page { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem; border: 1px solid var(--ui-border); border-radius: calc(var(--ui-radius) + 0.5rem); background: var(--ui-page); color: var(--ui-text); font-family: var(--ui-font); font-size: var(--ui-size-base); line-height: 1.4; }
+.ui-page { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.5rem; border: 1px solid var(--ui-border); border-radius: calc(var(--ui-radius) + 0.5rem); background: var(--ui-page); color: var(--ui-text); font-family: var(--ui-font); font-size: var(--ui-size-base); line-height: 1.4; }
 .ui-page button { font-family: inherit; }
 .ui-page :focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .ui-panel { padding: 0.875rem 1.25rem 1rem; border: 1px solid var(--ui-filter-border); border-radius: 1rem; background: color-mix(in srgb, var(--ui-accent) 3%, white); }
@@ -81,6 +83,7 @@
 .ui-header-icon { display: grid; place-items: center; flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; background: var(--ui-accent); --slds-c-icon-color-foreground-default: var(--ui-accent-soft); }
 .ui-header-object { color: var(--ui-text-muted); font-size: var(--ui-size-head); }
 .ui-header-name { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+.ui-header-search { width: 14rem; }
 .ui-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .ui-action { display: inline-flex; align-items: center; gap: 0.45rem; height: 2rem; padding: 0 0.9rem; border-radius: var(--ui-radius-field); font-size: var(--ui-size-base); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .ui-action-soft { border: 1px solid color-mix(in srgb, var(--ui-accent) 25%, white); background: var(--ui-accent-soft); color: var(--ui-accent-band); }
@@ -94,7 +97,7 @@
 .ui-kpi { --ui-kpi: var(--ui-accent); position: relative; padding: 0.8rem 3.5rem 0.8rem 1.25rem; border: 1px solid color-mix(in srgb, var(--ui-kpi) 18%, white); border-left: 4px solid var(--ui-kpi); border-radius: 0.875rem; background: linear-gradient(135deg, color-mix(in srgb, var(--ui-kpi) 7%, white) 0%, #FFFFFF 70%); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
 .ui-kpi-negative { --ui-kpi: var(--ui-red); }
 .ui-kpi-review { --ui-kpi: var(--ui-amber); }
-.ui-kpi-label { color: var(--ui-text-muted); font-size: var(--ui-size-small); font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
+.ui-kpi-label { margin-bottom: 0.25rem; color: var(--ui-text-soft); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
 .ui-kpi-value { color: color-mix(in srgb, var(--ui-kpi) 45%, #1F2A4A); font-size: var(--ui-size-counter); font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .ui-kpi-icon { position: absolute; top: 0.7rem; right: 0.8rem; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: color-mix(in srgb, var(--ui-kpi) 14%, white); --slds-c-icon-color-foreground-default: var(--ui-kpi); }
 
@@ -116,7 +119,9 @@
 .ui-counter { color: color-mix(in srgb, var(--ui-accent) 45%, #1F2A4A); font-size: var(--ui-size-counter); font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
 
 /* buttons: classes for lightning-button */
-.ui-button { --slds-c-button-brand-color-background: var(--ui-accent); --slds-c-button-brand-color-border: var(--ui-accent); --slds-c-button-brand-text-color: var(--ui-surface); --slds-c-button-brand-color-background-hover: var(--ui-accent-dark); --slds-c-button-brand-color-border-hover: var(--ui-accent-dark); --slds-c-button-brand-text-color-hover: var(--ui-surface); --slds-c-button-neutral-color-border: var(--ui-filter-border); --slds-c-button-text-color: var(--ui-text-cell); --slds-c-button-text-color-hover: var(--ui-text-cell); --slds-c-button-text-color-active: var(--ui-text-cell); --slds-c-button-radius-border: var(--ui-radius-field); font-weight: 600; }
+.ui-button { --slds-c-button-brand-color-background: var(--ui-accent); --slds-c-button-brand-color-border: var(--ui-accent); --slds-c-button-brand-text-color: var(--ui-surface); --slds-c-button-brand-color-background-hover: var(--ui-accent-dark); --slds-c-button-brand-color-border-hover: var(--ui-accent-dark); --slds-c-button-brand-text-color-hover: var(--ui-surface); --slds-c-button-neutral-color-border: var(--ui-filter-border); --slds-c-button-text-color: var(--ui-button-text); --slds-c-button-text-color-hover: var(--ui-button-text); --slds-c-button-text-color-active: var(--ui-button-text); --slds-c-button-radius-border: var(--ui-radius-field); font-weight: 400; }
+/* actions of a row: small bare icons (lightning-button-icon) */
+.ui-row-actions { display: flex; align-items: center; gap: 0.25rem; }
 .ui-button-ready { border-radius: var(--ui-radius-field); box-shadow: 0 2px 6px color-mix(in srgb, var(--ui-accent) 30%, transparent); }
 
 /* D collapsible card. No overflow: hidden, it would cut the dropdown lists */
@@ -137,7 +142,9 @@
 
 /* C grouped table: each cell draws its right and bottom line, the card draws the frame.
    Columns share the width; none is narrower than 70px or than its longest word, and ui-scroll scrolls when they do not fit */
-.ui-scroll { overflow-x: auto; border-radius: calc(var(--ui-radius) - 1px); }
+.ui-scroll { overflow: auto; max-height: max(16rem, calc(100vh - 15rem)); border-radius: calc(var(--ui-radius) - 1px); }
+/* the column titles stay visible while the rows scroll in their frame */
+.ui-table thead { position: sticky; top: 0; z-index: 5; }
 .ui-card-header + .ui-scroll { border-radius: 0 0 calc(var(--ui-radius) - 1px) calc(var(--ui-radius) - 1px); }
 .ui-table { width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: var(--ui-size-table); }
 .ui-table th, .ui-table td { height: auto; padding: 0.3rem 0.5rem; border: 0 solid var(--ui-line); border-width: 0 1px 1px 0; color: var(--ui-text-cell); line-height: 1.35; text-align: left; vertical-align: middle; white-space: normal; overflow-wrap: normal; word-break: normal; }
@@ -147,7 +154,7 @@
 .ui-table tbody tr:last-child td { border-bottom-width: 0; }
 .ui-table tbody tr:last-child td:first-child { border-bottom-left-radius: calc(var(--ui-radius) - 1px); }
 .ui-table tbody tr:last-child td:last-child { border-bottom-right-radius: calc(var(--ui-radius) - 1px); }
-.ui-table th { color: var(--ui-ref-text); font-size: var(--ui-size-head); font-weight: 700; text-transform: none; letter-spacing: normal; vertical-align: top; }
+.ui-table th { color: var(--ui-text-head); font-size: var(--ui-size-base); font-weight: 700; text-transform: none; letter-spacing: normal; vertical-align: top; }
 .ui-table .ui-group { padding: 0.3rem 0.5rem; border-right: 2px solid var(--ui-surface); color: var(--ui-ref-text); font-size: var(--ui-size-small); letter-spacing: 0.5px; text-align: center; text-transform: uppercase; }
 .ui-table .ui-group:last-child { border-right-width: 0; }
 .ui-table .ui-group-slate { background: var(--ui-group-slate); }
@@ -185,10 +192,12 @@
 .ui-level-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
 .ui-level-2 .ui-level-name { padding-left: 1rem; }
 .ui-level-3 .ui-level-name { padding-left: 2rem; }
-.ui-level-toggle { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; line-height: 24px; cursor: pointer; }
+.ui-level-toggle { --slds-c-icon-color-foreground-default: currentColor; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .ui-page .ui-level-1 .ui-level-toggle:focus-visible { outline-color: var(--ui-surface); }
-.ui-level-info { padding: 0.1rem 0.5rem; border-radius: var(--ui-radius-pill); background: var(--ui-surface); color: var(--ui-text); font-size: var(--ui-size-head); font-weight: 600; }
-.ui-level-late .ui-level-info { color: var(--ui-late-text); }
+/* translucent on the dark band, accent tint on the light ones */
+.ui-level-info { padding: 0.1rem 0.5rem; border-radius: var(--ui-radius-pill); background: rgba(255, 255, 255, 0.16); color: var(--ui-surface); font-size: var(--ui-size-small); font-weight: 600; white-space: nowrap; }
+.ui-level-2 .ui-level-info, .ui-level-3 .ui-level-info { background: var(--ui-accent-soft-hover); color: var(--ui-accent-dark); }
+.ui-table .ui-level-late .ui-level-info { background: rgba(255, 255, 255, 0.16); color: var(--ui-surface); }
 
 /* B3, B4 fields: classes for lightning-input, lightning-combobox, lightning-textarea */
 .ui-field { --slds-c-input-color-border: var(--ui-field-border); --slds-c-input-radius-border: var(--ui-radius-field); --slds-c-input-color-border-focus: var(--ui-accent); --slds-c-input-shadow-focus: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 25%, transparent); --slds-c-textarea-color-border: var(--ui-field-border); --slds-c-textarea-radius-border: var(--ui-radius-field); display: block; font-size: var(--ui-size-table); }
@@ -201,7 +210,7 @@
 .ui-form + .ui-button { margin-top: 0.75rem; }
 
 /* A5 status badges: a colored pill, border and text are darker shades of the same color. E5 to E8 values */
-.ui-badge { --ui-tone: #E5E7EB; display: inline-block; padding: 0.1rem 0.6rem; border: 1px solid color-mix(in srgb, var(--ui-tone) 70%, black); border-radius: var(--ui-radius); background: var(--ui-tone); color: color-mix(in srgb, var(--ui-tone) 32%, black); font-size: var(--ui-size-head); font-weight: 600; }
+.ui-badge { --ui-tone: #E5E7EB; display: inline-block; padding: 0.15rem 0.6rem; border: 1px solid color-mix(in srgb, var(--ui-tone) 70%, black); border-radius: var(--ui-radius); background: var(--ui-tone); color: color-mix(in srgb, var(--ui-tone) 32%, black); font-size: var(--ui-size-table); font-weight: 600; line-height: 1.5; white-space: nowrap; }
 .ui-badge-orange { --ui-tone: #F6E3B4; }
 .ui-badge-blue { --ui-tone: #CFE0F5; }
 .ui-badge-pink { --ui-tone: #F6D5E2; }
@@ -216,7 +225,6 @@
 /* I filter bar: tinted card, fields of equal width, their bottoms aligned; and multi-select */
 .ui-filters { display: grid; grid-auto-flow: row dense; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; gap: 0.75rem 1rem; padding: 0.875rem 1.25rem 1rem; border: 1px solid var(--ui-filter-border); border-radius: 1rem; background: color-mix(in srgb, var(--ui-accent) 3%, white); font-size: var(--ui-size-table); }
 .ui-filter { min-width: 0; --ui-field-border: var(--ui-filter-border); }
-.ui-filter-search { grid-column: span 2; }
 .ui-filter-label { display: block; margin-bottom: 0.25rem; color: var(--ui-text-muted); font-size: var(--ui-size-small); font-weight: 700; }
 .ui-filter-actions { grid-column: span 2 / -1; display: flex; justify-content: flex-end; gap: 0.5rem; white-space: nowrap; }
 .ui-result-count { grid-column: 1 / span 2; justify-self: start; color: var(--ui-text-muted); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -230,4 +238,9 @@
 /* G2, J3, J4 messages in the page (toasts: showNotification) */
 .ui-alert-error { padding: 0.5rem 1rem; border: 1px solid color-mix(in srgb, var(--ui-red) 35%, white); border-radius: var(--ui-radius); background: var(--ui-error-edit); color: var(--ui-error-text); font-weight: 600; }
 .ui-banner-success { padding: 0.6rem 1rem; border: 1px solid var(--ui-border); border-left: 4px solid var(--ui-accent); border-radius: var(--ui-radius); background: var(--ui-accent-soft); color: var(--ui-accent-dark); font-weight: 600; }
-.ui-empty { padding: 1.5rem 1rem; border: 1px dashed var(--ui-border); border-radius: var(--ui-radius); background: color-mix(in srgb, var(--ui-accent) 3%, white); color: var(--ui-text-muted); text-align: center; }
+.ui-empty, .ui-table td.ui-empty { padding: 0.75rem 1rem; color: var(--ui-text-muted); text-align: center; }
+
+/* pop-up (Salesforce modal markup, outside ui-page): Cancel then the main action, bottom right */
+.ui-modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.ui-focus-guard { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.ui-modal-body { display: flex; flex-direction: column; gap: 0.75rem; }

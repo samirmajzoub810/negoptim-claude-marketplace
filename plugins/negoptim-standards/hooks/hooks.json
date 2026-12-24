@@ -10,6 +10,9 @@
         "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/context-hook.mjs\" reset", "timeout": 30 }]
       }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/context-hook.mjs\" prompt", "timeout": 30 }] }
+    ],
     "PreToolUse": [
       {
         "matcher": "Edit|Write|NotebookEdit",

@@ -297,6 +297,7 @@ function checkSldsShared(file, src) {
 }
 
 function checkLwcJs(file, raw) {
+    checkGridRedraw(file, raw);
     const src = stripComments(raw);
     const isProps = path.basename(file) === 'properties.js';
     applyRules(JS_RULES, file, src);
@@ -306,6 +307,7 @@ function checkLwcJs(file, raw) {
     each(/console\.(log|debug|info)/, src, (m) => add('ERROR', 'lwj-err', file, lineOf(src, m.index), 'console.log is not approved: showNotification from c/appHelper'));
     each(/ShowToastEvent|lightning\/toast|lightning\/platformShowToastEvent/, src, (m) => add('ERROR', 'lwj-err', file, lineOf(src, m.index), 'toasts go through showNotification from c/appHelper'));
     each(/refreshApex|lightning\/uiGraphQLApi/, src, (m) => add('ERROR', 'lwj-adapters', file, lineOf(src, m.index), 'refreshApex / GraphQL wire are not approved'));
+    each(/\bthis\.(\w+)\s*=\s*this\.\1\.bind\(\s*this\s*\)/, src, (m) => add('WARN', 'lwj-life', file, lineOf(src, m.index), `the component crashes in Lightning debug mode: a method cannot be replaced. Declare an arrow field: ${m[1]} = (event) => { … }`));
     each(/lightning\/messageService/, src, (m) => add('ERROR', 'lwj-event', file, lineOf(src, m.index), 'Lightning Message Service is not approved: CustomEvent or pubsub'));
     each(/LightningModal/, src, (m) => add('ERROR', 'lwh-modal', file, lineOf(src, m.index), 'LightningModal is not approved'));
     each(/@salesforce\/client\/formFactor/, src, (m) => add('ERROR', 'lwj-i18n', file, lineOf(src, m.index), 'formFactor module is not approved'));
@@ -354,10 +356,39 @@ function checkGetterOrder(file, src) {
     if (src.slice(p, wire.index).trim()) add('ERROR', 'lwc-getters', file, lineOf(src, p + src.slice(p).search(/\S/)), 'getters go together right before the first @wire: move this member out of the getters or below the @wire methods');
 }
 
+// The properties of gridSettingsPlugin (its @api). LWC ignores an unknown one in silence, so only a check can tell.
+const GRID_OPTIONS = ['template-name', 'record-id', 'is-read-only', 'allow-filter', 'show-sub-total', 'display-show-hide-columns', 'allow-export', 'allow-open-record', 'name-as-url', 'show-currency',
+    'show-currency-as-symbol', 'use-record-iso-currency', 'number-fixed-columns', 'cmp-height', 'include-in-list-view', 'display-new-button', 'display-new-inline-button', 'label-new-inline-button', 'display-clone-button',
+    'allow-delete', 'allow-import', 'enable-mass-update', 'partial-save', 'display-list-view-actions', 'quick-actions', 'refresh-view-after-save', 'save-success-message', 'filter-on-none-displayed-fields', 'plugin-icon'];
+function checkGridSettings(file, raw) {
+    const src = raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+    // a ui-table beside it is another table of the screen; one without that class imitates the grid
+    for (const m of src.matchAll(/<(?:c|negoptim)-grid-settings-plugin\b((?:"[^"]*"|\{[^}]*\}|[^>"{])*)>/gi)) {
+        const names = [...m[1].matchAll(/([\w:-]+)(?:\s*=\s*(?:"[^"]*"|\{[^}]*\}))?/g)].map((a) => a[1].toLowerCase());
+        const wrong = names.filter((n) => !GRID_OPTIONS.includes(n) && !/^(class|style|key|slot|id|title|hidden|data-.*|aria-.*|lwc:.*|for:.*|if:.*)$/.test(n));
+        const line = lineOf(src, m.index);
+        if (wrong.length) add('ERROR', 'lwh-grid', file, line, `gridSettingsPlugin has no ${wrong.join(', ')}: it is ignored in silence. The component loads its records, columns, styles, decimals and picklists itself and sends no event. Options: ${GRID_OPTIONS.join(', ')}`);
+        if (!names.includes('template-name')) add('ERROR', 'lwh-grid', file, line, 'gridSettingsPlugin shows nothing without template-name, the name of the Grid Settings template');
+        if ([...src.matchAll(/<table\b([^>]*)>/gi)].some((t) => !/\bui-table\b/.test(t[1]))) add('WARN', 'lwh-grid', file, line, 'the same component has its own <table>: gridSettingsPlugin draws the whole table, with its filters and totals. Remove the own table unless it shows something else');
+    }
+}
+// a component that redraws a grid settings template (negoptim-grid-settings, section 4)
+const GRID_IMPORT = /import\s+(\w+)\s+from\s+['"](?:c|Negoptim)\/gridSettingsPlugin['"]/;
+function extendsGrid(dir) {
+    try { return GRID_IMPORT.test(fs.readFileSync(path.join(dir, `${path.basename(dir)}.js`), 'utf8')); } catch { return false; }
+}
+function checkGridRedraw(file, raw) {
+    const base = GRID_IMPORT.exec(raw)?.[1];
+    if (!base || !new RegExp(`extends\\s+${base}\\b`).test(raw)) return;
+    const at = raw.search(/\bconnectedCallback\s*\(\s*\)\s*\{/);
+    if (at >= 0 && !/super\.connectedCallback\(\)/.test(raw)) add('ERROR', 'lwh-grid', file, lineOf(raw, at), 'connectedCallback replaces the one of gridSettingsPlugin: call super.connectedCallback() after setting templateName, or nothing is loaded');
+    for (const m of raw.matchAll(/this\.(displayedFields|records)(?=\s*\.)/g)) add('WARN', 'lwh-grid', file, lineOf(raw, m.index), `this.${m[1]} does not exist before negOptim Core 2.77 and is empty while loading: (this.${m[1]} || []), and check the version of the org`);
+}
 function checkLwcHtml(file, raw) {
     each(/<lightning-spinner\b/, raw, (m) => add('ERROR', 'lwc-loading', file, lineOf(raw, m.index), 'use the negOptim loader (negoptim-lwc assets/negoptimLoader.html and .css), not lightning-spinner'));
     each(/\bif:(true|false)=/, raw, (m) => add('ERROR', 'lwh-cond', file, lineOf(raw, m.index), 'use lwc:if / lwc:elseif / lwc:else'));
     each(/\biterator:\w+=/, raw, (m) => add('ERROR', 'lwh-loop', file, lineOf(raw, m.index), 'use for:each'));
+    checkGridSettings(file, raw);
     each(/<lightning-datatable\b/, raw, (m) => add('ERROR', 'lwh-base', file, lineOf(raw, m.index), 'lightning-datatable is not approved: <table class="slds-table …"> with for:each'));
     each(/lwc:dom="manual"/, raw, (m) => add('ERROR', 'lwh-dyn', file, lineOf(raw, m.index), 'lwc:dom="manual" is not approved'));
     each(/\s(label|title|alternative-text|placeholder|message-when-[\w-]+)="([^"{][^"]*[A-Za-z][^"]*)"/, raw, (m) => add('ERROR', 'lwh-text', file, lineOf(raw, m.index), `hard-coded ${m[1]}="${m[2].slice(0, 40)}": use {labels.LBL_Xxx}`));
@@ -562,6 +593,9 @@ const errors = active.filter((f) => f.level === 'ERROR');
 const notes = active.filter((f) => f.level === 'INFO');
 for (const f of active) console.log(`${f.level} [${f.id}] ${f.file}:${f.line} ${f.msg}`);
 for (const id of unknownSwitches) console.log(`NOTE "rules" in .negoptim-standards.json names "${id}", which this checker does not have: check the spelling`);
+// said at the end of Claude's own check, so that it reaches the summary
+const tables = logFile ? [] : files.filter((f) => f.endsWith('.html') && /\bui-table\b/.test(fs.readFileSync(f, 'utf8')) && !extendsGrid(path.dirname(f))).map((f) => path.basename(f, '.html'));
+if (tables.length) console.log(`NOTE tables of ${tables.join(', ')}: default ULiT style, not grid settings. Write it in your summary, so that the developer can ask for grid settings`);
 const extra = [switchedOff && `${switchedOff} switched off`, changed && `${outOfDiff} outside the changed lines`].filter(Boolean).map((s) => `, ${s}`).join('');
 console.log(`\n${files.length} files checked: ${errors.length} errors, ${active.length - errors.length - notes.length} warnings${notes.length ? `, ${notes.length} undecided` : ''}, ${baselined} in baseline, ${excepted} approved exceptions${pendingCount ? `, ${pendingCount} pending Tech Lead decision` : ''}${extra}`);
 if (logFile) {

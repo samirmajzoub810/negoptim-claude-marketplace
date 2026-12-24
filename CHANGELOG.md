@@ -4,6 +4,50 @@ All notable changes to the **negoptim-standards** plugin. Newest first. Versions
 
 To get a release: `claude plugin marketplace update negoptim`, then `claude plugin update negoptim-standards@negoptim`, then restart Claude Code. With auto-update on (see the [README](README.md)) it arrives by itself when Claude Code starts.
 
+## [1.19.0] - 2026-12-24
+**In short:** the plugin now looks at which org a command touches, not only at the command.
+
+### Added
+- Skill `negoptim-grid-settings`, loaded when a request mentions Grid Settings. Default: the template is redrawn in the ULiT layout. Also: keep the template as it is, create a new one, or a standard table when Grid Settings are not mentioned. Claude asks in one go for what is missing (template, object, columns, filters, grouping, totals) and checks the installed negOptim Core first: a redraw needs 2.77.
+- The type of the org is read from Salesforce (edition and sandbox), never from its alias or URL. No list of orgs to maintain.
+- `/negoptim-standards:approve-org`, `:remove-org` and `:list-orgs`: a developer approves a Developer Edition org once per machine. Production and sandboxes are refused. Only a person can run them.
+- A final switch in `scripts/org-guard.mjs`, **on as shipped** (turned on by a person on 2026-12-24): commands on an approved Developer Edition org run in Auto mode without the plugin asking. Creating or deleting orgs, data and components still asks.
+### Changed
+- Production, sandboxes and orgs that cannot be verified: validations and test runs need approval too, not only changes. An approval covers one command.
+### Fixed
+- An invented option or a missing template on the grid settings tag is an error, an own table beside it a warning (`lwh-grid`). Before, they passed unseen.
+- The design checks also apply to a table that redraws a grid settings template.
+- `npm run deploy` (npm, pnpm, yarn) is recognised and checked like the deployment it runs.
+- A dry run and a real deployment in one command line no longer count as a dry run.
+- `sf project delete`, writing `sf api request` calls, and publishing or activating agents ask for approval.
+
+## [1.18.0] - 2026-12-23
+**In short:** new screens follow the reference screen more closely, and the design rules that contradicted it are changed.
+
+### Added
+- Pop-ups: Cancel then the main action at the bottom right, one spacing between blocks, keyboard focus kept inside (`ui-modal`).
+- Column titles stay visible: the table scrolls in its own frame.
+- Actions of a row are small icons (`ui-row-actions`). A status filter is a dropdown applied with Apply, with its counts in the options.
+- Checker warnings for these rules, for broken words in a component's own CSS and for long dates in lists.
+- Checker: a method replaced by its bound copy, which crashes in Lightning debug mode (`lwj-life`, warning); actions of an opened record outside the header; Discard as the main button.
+- Before / after values are folded at the start.
+- A ticket with a table that does not mention grid settings: the summary says that the default style was used.
+### Changed
+- One header row by default; a row of column groups only when the ticket asks for it.
+- Search at the top right of the header. Reset and Apply have an icon. New is a plain button, and the actions of every view are in the header, under a small title.
+- Dates in lists are short (22/12/2026); `formatLineDateTime` is new; the long form is for deadlines.
+- Chevron icons instead of ▾ / ▸ (`buildGroupRows` returns `icon`, no longer `arrow`); plain empty message in the table.
+- Kit: near-black text, 13px column titles, card padding, KPI captions, larger status badges, regular button text, translucent count on group rows.
+
+## [1.17.1] - 2026-12-23
+**In short:** gaps found by rebuilding a real data entry screen with 1.17.0.
+
+### Added
+- Checker warnings for new screens: a KPI box without its icon (`ui-kpi`), a table cell that is blank when its value is empty (`ui-format`), a required field highlighted only after a refused save (`ui-field`), a `<summary>` with nothing showing that it opens (`ui-a11y`).
+- LWC skill: an error message goes away while the person corrects the field, and a problem has one message.
+### Changed
+- LWC skill: required empty fields are highlighted as soon as the form opens (the earlier text did not say when).
+
 ## [1.17.0] - 2026-12-23
 **In short:** every new screen gets the same negOptim look and behavior, whatever its subject. The structure and behavior come from the display rules document of 2026-12-18 (rule families A to J); the colors and layout are the ULiT design style.
 

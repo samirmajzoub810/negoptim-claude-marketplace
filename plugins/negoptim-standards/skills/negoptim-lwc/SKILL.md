@@ -128,7 +128,7 @@ import { showNotification } from 'c/appHelper';
 | Copies [lwj-copy] | spread `{ ...x }` (preferred), `JSON.parse(JSON.stringify())`, `Object.assign`, `structuredClone` | — |
 | State [lwj-state] | plain fields, `@track`, `@api` | — |
 | Public API [lwj-api] | `@api` property, method, getter/setter, and new `<property>` in js-meta.xml: **only after the developer confirms** (the gate asks) | adding them on your own |
-| Lifecycle [lwj-life] | `connectedCallback`, `renderedCallback` (with or without guard), `disconnectedCallback` | — |
+| Lifecycle [lwj-life] | `connectedCallback`, `renderedCallback` (with or without guard), `disconnectedCallback`; a window listener is an arrow field `handleKey = event => {…}` | `this.x = this.x.bind(this)`: crashes in debug mode |
 | Events [lwj-event] | `CustomEvent`, pubsub | Lightning Message Service, `bubbles`/`composed` |
 | DOM [lwj-dom] | `this.template.querySelector(All)`, `lwc:ref` | — |
 | Navigation [lwj-nav] | `NavigationMixin` with `standard__recordPage`/`objectPage`/`webPage` | — |
@@ -159,26 +159,25 @@ Every **new** screen has the same look. An existing one keeps its look unless th
 
 **Use the UI kit, no own colors, sizes or table styles:**
 - First line of the component's `.css`: `@import 'c/negoptimUi';`. Functions: `c/negoptimUiHelper`. The plugin adds both modules on first import: never edit them; add them to package.xml.
-- Own CSS only for what the kit lacks, with `var(--ui-…)`. No other `ui-*` class exists.
+- Own CSS only for what the kit lacks, with `var(--ui-…)`. No other `ui-*` class.
 - Column names, statuses, limits and messages come from the ticket, never from the examples.
-- **Lines validated one by one, then sent together, or deadlines: also load the skill `negoptim-line-validation`.** It adds to this section and never changes it.
-- **Grid settings, only if the ticket says the table is managed by them**: use `gridSettingsPlugin` (`c/` or `Negoptim/`); the table keeps its styles, colors, decimals and picklist filter options, not `ui-table`. The kit styles the rest.
+- **Lines validated one by one, then sent, or deadlines: also load the skill `negoptim-line-validation`.**
+- **Grid settings: only when the user wants them for this table. Then load the skill `negoptim-grid-settings` first**: it asks for what is missing and redraws the template in this layout. Not mentioned: a standard table in this layout, **and say so in your summary** ("The tables do not use grid settings").
 
-**Screen, top to bottom** (only the blocks the ticket needs): `ui-page` > `ui-header` > `ui-kpis` > `ui-tabs` > `ui-banner-success` > `ui-alert-error` > `ui-filters` > `ui-card` holding `ui-scroll` > `ui-table`.
+**Screen, top to bottom** (only the blocks the ticket needs): `ui-page` > `ui-header` > `ui-kpis` > `ui-tabs` (views, never a filter) > `ui-banner-success` > `ui-alert-error` > `ui-filters` > `ui-card` holding `ui-scroll` > `ui-table`.
 ```html
 <div class="ui-page">
     <div class="ui-tabs" role="tablist"><button class="ui-tab" role="tab" aria-selected={isListTab} onclick={handleTab}>{labels.LBL_List}<span class="ui-count">{count}</span></button></div>
     <section class="ui-card">
-        <div class="ui-scroll"><table class="slds-table slds-no-row-hover ui-table">
+        <div class="ui-scroll" tabindex="0"><table class="slds-table slds-no-row-hover ui-table">
             <colgroup><template for:each={headers} for:item="col"><col key={col.key} style={col.style}></template></colgroup>
             <thead>
-                <tr><template for:each={groupCells} for:item="group"><th key={group.key} colspan={group.colspan} class={group.className} scope="colgroup">{group.label}</th></template></tr>
                 <tr><template for:each={headers} for:item="col"><th key={col.key} class={col.headClass} scope="col">{col.label}<span lwc:if={col.required} class="ui-required"> *</span><span lwc:if={col.sub} class="ui-sub">{col.sub}</span></th></template></tr>
             </thead>
             <tbody>
                 <template for:each={items} for:item="item">
                     <tr lwc:if={item.isGroup} key={item.key} class={item.rowClass} data-key={item.key} onclick={handleToggleGroup}>
-                        <td class="ui-sticky" colspan="2"><div class="ui-level-name"><button class="ui-level-toggle" aria-expanded={item.ariaExpanded} aria-label={item.label}>{item.arrow}</button>{item.label}</div></td>
+                        <td class="ui-sticky" colspan="2"><div class="ui-level-name"><button class="ui-level-toggle" aria-expanded={item.ariaExpanded} aria-label={item.label}><lightning-icon icon-name={item.icon} size="xx-small"></lightning-icon></button>{item.label}</div></td>
                         <td class="ui-number">{item.amountText}</td>
                     </tr>
                     <tr lwc:else key={item.key} class={item.rowClass}>
@@ -187,6 +186,7 @@ Every **new** screen has the same look. An existing one keeps its look unless th
                         <td class="ui-number"><span class={item.amountClass}>{item.amountText}</span></td>
                     </tr>
                 </template>
+                <tr lwc:if={isEmpty}><td class="ui-empty" colspan={columnCount}>{labels.MSG_No_Result}</td></tr>
             </tbody>
         </table></div>
     </section>
@@ -194,20 +194,21 @@ Every **new** screen has the same look. An existing one keeps its look unless th
 ```
 | Part | Rules |
 |---|---|
-| Header [ui-header] | `ui-header-main`: `ui-header-icon` (`lightning-icon`), `ui-header-object` (small), `<h2 class="ui-header-name">`; alone, a title is `<h2 class="ui-title">`. `ui-header-actions`, in this order: page actions (`<button class="ui-action ui-action-soft">` such as Export, then `ui-action ui-action-main` with `ui-action-count`, disabled at 0), New, Cancel and Save (only with unsaved changes), import/export, menu, filter toggle last |
-| KPI [ui-kpi] | Only when asked: `ui-kpi` with `ui-kpi-icon`, `ui-kpi-label`, `ui-kpi-value`; `ui-kpi-negative` below 0, `ui-kpi-review` to review; computed from the loaded rows |
-| Columns [ui-table] | Two header rows: groups of columns, then columns. One list for every view: `buildColumns([{ key, label, group, weight, sticky, required, sub, visible }], { groupKey: { label, color } })` → `{ headers, groupCells }`. `color` (names only, all ULiT greens): `slate` identity, `orange` quantities, `cyan` dates and follow-up, `green` status and validation. Columns fit the screen, at least 70px each; `ui-scroll` around the table scrolls only when needed; words never break. First column `ui-sticky`. A conditional column: `visible: false` and the same `lwc:if` on its `<td>` |
-| Grouped rows [ui-level] | Rows of the same parent stay in **one table** under group rows, up to 3 levels, never one card per parent: `buildGroupRows(rows, [{ id, label }, …], { sums, closed })` → flat list of `{ isGroup, key, label, totals, rows, rowClass, arrow, ariaExpanded }` and `{ row }`. Open at the start; the whole group row toggles; `closed` holds the keys of closed groups |
+| Header [ui-header] | `ui-header-main`: `ui-header-icon` (`lightning-icon`), `ui-header-object` (small: the object or context, always there), `<h2 class="ui-header-name">`; a block title is `<h2 class="ui-title">`. `ui-header-actions` holds the actions of **every view**, an opened record too (Edit, Delete, Back…), never under the tabs or above a table, in this order: search (`lightning-input` type `search`, `ui-field ui-header-search`; runs on Enter, empty = everything), page actions (`<button class="ui-action ui-action-soft">` such as Export, then `ui-action ui-action-main` with `ui-action-count`, disabled at 0, for the business action only), New (neutral `lightning-button`), Cancel and Save (only with unsaved changes), import/export, menu |
+| KPI [ui-kpi] | Only when asked: `ui-kpi` with `ui-kpi-icon` (`lightning-icon`), `ui-kpi-label`, `ui-kpi-value`; `ui-kpi-negative` below 0, `ui-kpi-review` to review; computed from the loaded rows |
+| Columns [ui-table] | One header row; titles stay visible. One list for every view: `buildColumns([{ key, label, weight, sticky, required, sub, visible }])` → `{ headers }`. Only if the ticket asks for groups of columns: `group` on each column, a second argument `{ groupKey: { label, color } }` (`slate`, `orange`, `cyan`, `green`) and a first row of `<th colspan={group.colspan} class={group.className} scope="colgroup">` from `groupCells`. Columns fit the screen, at least 70px each; `ui-scroll` scrolls only when needed; words never break, in your own CSS too. First column `ui-sticky`. A conditional column: `visible: false` and the same `lwc:if` on its `<td>` |
+| Grouped rows [ui-level] | **One table** with group rows, up to 3 levels, never one card per parent: `buildGroupRows(rows, [{ id, label }, …], { sums, closed })` → flat list of `{ isGroup, key, label, totals, rows, rowClass, icon, ariaExpanded }` and `{ row }`. A count: `<span class="ui-level-info">`. Open at the start; the whole group row toggles; `closed` holds the keys of closed groups |
 | Totals [ui-total] | In the group row, above the rows it sums. Without groups: `<tr class="ui-total">` first in the `<tbody>` (`ui-key` on its numbers), with `sumOrNull(rows, key)`. No value: `—` |
-| Rows [ui-row] | A cancelled record: `ui-row-cancelled`. The badge shows the status, not the row color |
-| Forms [ui-field] | `ui-page` > `ui-alert-error` (what is missing) > `ui-panel` with `ui-title`, a `ui-form` grid (`ui-form-wide` for a long field) and the buttons under it. Base components with class `ui-field`; required and empty: add `ui-field-warn`. Choice "Other": a text field (`max-length="120"`) under the list. A field that becomes required changes its placeholder and gets `ui-field-warn` |
+| Rows [ui-row] | A cancelled record: `ui-row-cancelled`. The badge shows the status, not the row color. View, edit, delete… of a row: `lightning-button-icon` `variant="bare"` `size="small"` with `alternative-text` and `title`, in `<div class="ui-row-actions">`; only a business action (Validate) has a text button. Before / after values are folded at the start: a chevron button opens them |
+| Forms [ui-field] | `ui-page` > `ui-alert-error` (what is missing) > `ui-panel` with `ui-title`, a `ui-form` grid (`ui-form-wide` for a long field) and the buttons under it. Base components with class `ui-field`; a required field that is empty (`*` in its label) has `ui-field-warn` **as soon as the form opens**. Choice "Other": a text field (`max-length="120"`) under the list. A field that becomes required changes its placeholder and gets `ui-field-warn`. Errors: one message per problem (a `required` base component shows its own); each `onchange` calls `event.target.reportValidity()` and removes your message of that field |
 | Buttons | Every `lightning-button` is in a `<div class="ui-button">`, `variant="brand"` main, `neutral` secondary |
-| Values [ui-format] | Helper formats only. Decimals follow the **scale of the field** (from Apex or `getObjectInfo`): `formatQuantity(value, scale)`, `formatPrice(value, currencyCode, scale)`. Also `formatLineDate`, `formatDeadline`, `formatPerson(last, first)`, `formatPeople(names, severalLabel)`, `formatZonePlace`. Never a blank cell; an empty value is `<span class="ui-empty-value">`: `—` not filled in, `N/A` not applicable, a "To be defined" label when reference data is missing |
+| Values [ui-format] | Helper formats only. Decimals follow the **scale of the field** (from Apex or `getObjectInfo`): `formatQuantity(value, scale)`, `formatPrice(value, currencyCode, scale)`. Dates in lists are short: `formatLineDate`, with the time `formatLineDateTime`; `formatDeadline` (long) only for a deadline. Also `formatPerson(last, first)`, `formatPeople(names, severalLabel)`, `formatZonePlace`. Never a blank cell or text block (`x ? … : ''` in the code gives one); an empty value is `<span class="ui-empty-value">`: `—` not filled in, `N/A` not applicable, a "To be defined" label when reference data is missing |
 | Status [ui-badge] | `ui-badge ui-badge-…`: `orange` waiting, `blue` sent or in progress, `pink` returned or refused, `cyan` confirmed, `violet` sent to another system or corrected, `green` finished, `red` cancelled; status → label and color map in `properties.js` |
-| Filters [ui-filter] | `ui-filters`: `ui-filter ui-filter-search` first, then `ui-filter` with a `ui-filter-label`, `ui-filter-actions` with Reset (neutral) then Apply (brand), and `ui-result-count` "n of N". The list changes only on Apply or Reset: keep edited and applied filters apart. Search: `matchesSearch(row.searchText, query)`; `searchText` = `buildSearchText([...texts, quantityForms(q, scale), dateForms(d), statusLabel])`. Dates: `changeDateRange(range, 'from'/'to', value)` and a clear button |
+| Filters [ui-filter] | `ui-filters`: `ui-filter` with a `ui-filter-label`, `ui-filter-actions` with Reset (neutral, `icon-name="utility:refresh"`) then Apply (brand, `icon-name="utility:check"`), and `ui-result-count` "n of N". The list changes only on Apply or Reset. A status is a dropdown here, never tabs; counts go in its options: "Active (4)". Header search: `matchesSearch(row.searchText, query)`; `searchText` = `buildSearchText([...texts, quantityForms(q, scale), dateForms(d), statusLabel])`. Dates: `changeDateRange(range, 'from'/'to', value)` and a clear button |
 | Multi-select | `ui-multi` > `ui-multi-button` (`ui-multi-active` when filtered, `aria-expanded`) and `ui-multi-panel`: search, "Select all" (only the visible results), `ui-multi-list`, `ui-multi-footer` "n / N" and OK. State `null` = all: `isSelected`, `toggleSelection(selection, codes, checked, allCodes)`, `selectionLabel`. Enter keeps only the results found; Escape or a click outside closes |
-| Messages [ui-msg] | Toast: `showNotification`. Nothing to show or found: `ui-empty`, saying where the information is. Always give feedback; ✅ success, ⛔ blocked, ⚠ gap: never color alone |
-| Keyboard | Clickable = `<button>` or base component; `aria-expanded` / `aria-selected` up to date; a label on every field |
+| Messages [ui-msg] | Toast: `showNotification`. Nothing to show or found: the `ui-empty` row of the table, saying where the information is. ✅ success, ⛔ blocked, ⚠ gap: never color alone |
+| Keyboard | Clickable = `<button>` or base component; `aria-expanded` / `aria-selected` up to date; a label on every field; what opens shows `utility:chevronright` / `utility:chevrondown` (Salesforce hides the arrow of `<summary>`) |
+| Pop-ups [ui-modal] | A form: `slds-modal` markup after `ui-page`, title in `slds-modal__header`, blocks in `slds-modal__content` > `ui-modal-body`, `slds-modal__footer` > `ui-modal-actions` with **Cancel** (neutral) then the main action (brand). Escape = Cancel; unsaved changes ask first, with **Keep editing** as the brand button and Discard neutral. Focus starts in the first field and stays inside: its first and last elements are `<span class="ui-focus-guard" tabindex="0" onfocus={…}>`; the first sends focus to the main button, the last to the first field |
 <!-- /ui-design -->
 
 ## Workflow
