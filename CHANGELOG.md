@@ -4,6 +4,10 @@ All notable changes to the **negoptim-standards** plugin. Newest first. Versions
 
 To get a release: `claude plugin marketplace update negoptim`, then `claude plugin update negoptim-standards@negoptim`, then restart Claude Code. With auto-update on (see the [README](README.md)) it arrives by itself when Claude Code starts.
 
+## [1.19.1] - 2026-12-24
+### Fixed
+- A new grid settings template asks for pale picklist colors: dark ones made the status badges hard to read.
+
 ## [1.19.0] - 2026-12-24
 **In short:** the plugin now looks at which org a command touches, not only at the command.
 

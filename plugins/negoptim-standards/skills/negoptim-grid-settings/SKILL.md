@@ -122,7 +122,7 @@ A custom metadata record, `customMetadata/Negoptim__Grid_Settings.<Name>.md-meta
 | `Negoptim__Filters__c` | JSON list `{ fieldName, values, userFilterable }`: `values` always limits the records, `userFilterable` offers the filter |
 | `Negoptim__Grid_Configuration__c` | JSON: `Default_Page_Size` (50), `groupedField` + `gridTypeValue: "grouped"` |
 
-ULiT colors by default: header `#007E75` with white text for the name and the totals, `#D9ECEA` with `#005A54` for the others. On negOptim Core 2.73 a new template showed blank columns and no grouping: say it, and use an existing one there.
+ULiT colors by default: header `#007E75` with white text for the name and the totals, `#D9ECEA` with `#005A54` for the others. Picklist colors are **pale** ones, because the text on them is dark: green `#C9E7C4`, red `#FDCFCB`, orange `#F6E3B4`, blue `#CFE0F5`, violet `#DDD6F3`, cyan `#BFE7E3`, pink `#F6D5E2`, grey `#E5E7EB`. Never a saturated or dark color in a new template. On negOptim Core 2.73 a new template showed blank columns and no grouping: say it, and use an existing one there.
 
 ### 7. Before saying it works [grid-proof]
 A successful deployment or a test with a stand-in for the plugin proves nothing about the plugin. Say that the table must be opened in the org, and what to look at: rows, colors, decimals, filters, totals. Name in the summary: template (existing or new), redraw or tag, version of negOptim Core, assumptions.

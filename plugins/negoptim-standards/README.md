@@ -1,4 +1,4 @@
-# negoptim-standards (Claude Code plugin) v1.19.0
+# negoptim-standards (Claude Code plugin) v1.19.1
 
 The negOptim company coding standard for Salesforce: seven Claude Code skills, a standards checker and an AI reviewer. Claude fixes what an approved alternative can fix before deploying; where no approved alternative fits, it documents why and continues. Nobody waits for the Tech Lead. Approved by the Senior Tech Lead (decision snapshot 2026-12-07).
 
