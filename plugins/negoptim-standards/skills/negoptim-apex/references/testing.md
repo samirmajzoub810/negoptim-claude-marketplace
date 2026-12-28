@@ -13,6 +13,7 @@ Approved by the Senior Tech Lead (decision snapshot 2026-12-17). Closed lists: u
 | Async [tst-async] | `Test.startTest()` / `Test.stopTest()` around enqueue, batch and schedule calls, so the job runs before the asserts | `Test.getEventBus().deliver()` |
 
 ## Notes
+- `TestDataFactory` is the one exception to `private`: `@isTest public class TestDataFactory`, because the test classes call it.
 - The class template `assets/Test.cls.template` follows the Tech Lead's boilerplate: shared records are created in a private `static void init()` called by each method. `@TestSetup` is also approved; use it when several methods need the same records and they do not change them.
 - When `TestDataFactory` has no builder for the object, add one there rather than building the record inside the test.
 - Records from the factory may be changed and updated in the test (`buCountry.Status__c = 'Open'; update buCountry;` in the boilerplate).

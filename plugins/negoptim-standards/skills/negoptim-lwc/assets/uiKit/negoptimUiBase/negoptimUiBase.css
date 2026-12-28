@@ -1,0 +1,129 @@
+/* negOptim UI kit, Base: colors and sizes, page, header, tabs, buttons, cards, badges, messages. Every screen needs it. Added by the negOptim plugin, do not edit in a project.
+   Use it with: @import 'c/negoptimUiBase';  The plugin sets the imports of a screen from the classes it uses.
+   Structure and behavior: display rules document of 2026-12-18. Colors and layout: ULiT design style. */
+:host {
+    /* A1 palette: every tint is mixed from the ULiT accent */
+    --ui-accent: #007E75;
+    --ui-accent-dark: color-mix(in srgb, var(--ui-accent) 70%, black);
+    --ui-accent-band: color-mix(in srgb, var(--ui-accent) 75%, black);
+    --ui-accent-soft: color-mix(in srgb, var(--ui-accent) 8%, white);
+    --ui-accent-soft-hover: color-mix(in srgb, var(--ui-accent) 16%, white);
+    --ui-amber: #C4932A;
+    --ui-red: #D92D20;
+    --ui-action: var(--ui-accent);
+    --ui-focus: var(--ui-accent);
+    --ui-page: #FFFFFF;
+    --ui-surface: #FFFFFF;
+    --ui-border: color-mix(in srgb, var(--ui-accent) 30%, white);
+    --ui-line: #E3EBEB;
+    --ui-field-border: #C9C9C9;
+    --ui-filter-border: #DFE6E3;
+    --ui-text: #181818;
+    --ui-text-head: #444444;
+    --ui-button-text: #374151;
+    --ui-text-soft: #6B7280;
+    --ui-text-muted: #4B5563;
+    --ui-text-cell: #181818;
+    --ui-late: color-mix(in srgb, var(--ui-red) 75%, black);
+    --ui-late-text: #B42318;
+    --ui-tab-line: var(--ui-accent);
+    /* A4 column groups: shades of the accent, two by two so that neighbors differ */
+    --ui-group-slate: color-mix(in srgb, var(--ui-accent) 30%, white);
+    --ui-group-orange: color-mix(in srgb, var(--ui-accent) 20%, white);
+    --ui-group-cyan: color-mix(in srgb, var(--ui-accent) 30%, white);
+    --ui-group-green: color-mix(in srgb, var(--ui-accent) 20%, white);
+    /* B1 editability: read-only (white), to fill in (amber), reference value (accent) */
+    --ui-readonly-head: color-mix(in srgb, var(--ui-accent) 13%, white);
+    --ui-readonly-cell: #FFFFFF;
+    --ui-edit-head: color-mix(in srgb, var(--ui-amber) 24%, white);
+    --ui-edit-text: color-mix(in srgb, var(--ui-amber) 45%, black);
+    --ui-edit-cell: color-mix(in srgb, var(--ui-amber) 5%, white);
+    --ui-ref-head: color-mix(in srgb, var(--ui-accent) 24%, white);
+    --ui-ref-text: color-mix(in srgb, var(--ui-accent) 55%, black);
+    --ui-ref-cell: color-mix(in srgb, var(--ui-accent) 5%, white);
+    /* B2, B3, C6, C7 states */
+    --ui-required: #B42318;
+    --ui-warn-border: color-mix(in srgb, var(--ui-amber) 70%, black);
+    --ui-warn-line: var(--ui-amber);
+    --ui-warn-bg: color-mix(in srgb, var(--ui-amber) 12%, white);
+    --ui-total-bg: color-mix(in srgb, var(--ui-accent) 6%, white);
+    --ui-total-line: var(--ui-border);
+    --ui-total-text: var(--ui-accent-dark);
+    --ui-ok-bg: color-mix(in srgb, var(--ui-accent) 10%, white);
+    --ui-ok-edit: color-mix(in srgb, var(--ui-accent) 4%, white);
+    --ui-ok-text: var(--ui-accent-dark);
+    --ui-error-bg: #FEF3F2;
+    --ui-error-edit: #FDE4E4;
+    --ui-error-line: var(--ui-red);
+    --ui-error-text: #B42318;
+    /* A2 type scale (the Salesforce font), A3 density */
+    --ui-font: inherit;
+    --ui-size-base: 0.8125rem;
+    --ui-size-table: 0.8125rem;
+    --ui-size-head: 0.75rem;
+    --ui-size-small: 0.7rem;
+    --ui-size-key: 0.875rem;
+    --ui-size-deadline: 0.9rem;
+    --ui-size-counter: 1.45rem;
+    --ui-radius: 0.75rem;
+    --ui-radius-field: 0.6rem;
+    --ui-radius-pill: 0.375rem;
+}
+
+/* page and blocks: one white rounded card */
+.ui-page { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.5rem; border: 1px solid var(--ui-border); border-radius: calc(var(--ui-radius) + 0.5rem); background: var(--ui-page); color: var(--ui-text); font-family: var(--ui-font); font-size: var(--ui-size-base); line-height: 1.4; }
+.ui-page button { font-family: inherit; }
+.ui-page :focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.ui-panel { padding: 0.875rem 1.25rem 1rem; border: 1px solid var(--ui-filter-border); border-radius: 1rem; background: color-mix(in srgb, var(--ui-accent) 3%, white); }
+.ui-title { margin: 0 0 0.5rem; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+
+/* page header: icon, small title, page name; actions on the right */
+.ui-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.ui-header-main { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.ui-header-icon { display: grid; place-items: center; flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; background: var(--ui-accent); --slds-c-icon-color-foreground-default: var(--ui-accent-soft); }
+.ui-header-object { color: var(--ui-text-muted); font-size: var(--ui-size-head); }
+.ui-header-name { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+.ui-header-search { width: 14rem; }
+.ui-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.ui-action { display: inline-flex; align-items: center; gap: 0.45rem; height: 2rem; padding: 0 0.9rem; border-radius: var(--ui-radius-field); font-size: var(--ui-size-base); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ui-action-soft { border: 1px solid color-mix(in srgb, var(--ui-accent) 25%, white); background: var(--ui-accent-soft); color: var(--ui-accent-band); }
+.ui-action-soft:hover { background: var(--ui-accent-soft-hover); }
+.ui-action-main { border: 0; background: linear-gradient(135deg, var(--ui-accent), var(--ui-accent-dark)); color: var(--ui-surface); --slds-c-icon-color-foreground-default: var(--ui-surface); }
+.ui-action-main:disabled { background: #C9D3D1; color: var(--ui-text-muted); cursor: default; }
+.ui-action-count { min-width: 1.25rem; padding: 0 0.35rem; border-radius: 0.4rem; background: rgba(255, 255, 255, 0.25); font-size: var(--ui-size-small); font-weight: 800; line-height: 1.25rem; text-align: center; }
+
+/* tabs with a counter */
+.ui-tabs { display: flex; gap: 1.5rem; padding: 0 0.5rem; border-bottom: 1px solid var(--ui-line); background: var(--ui-surface); }
+.ui-tab { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 0; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--ui-text-muted); font-size: var(--ui-size-key); font-weight: 700; cursor: pointer; }
+.ui-tab[aria-selected='true'] { border-bottom-color: var(--ui-tab-line); color: var(--ui-accent-dark); }
+.ui-count { min-width: 1.25rem; padding: 0.1rem 0.45rem; border-radius: var(--ui-radius-pill); background: var(--ui-accent-soft-hover); color: var(--ui-accent-dark); font-size: var(--ui-size-small); font-weight: 700; text-align: center; }
+
+/* buttons: classes for lightning-button */
+.ui-button { --slds-c-button-brand-color-background: var(--ui-accent); --slds-c-button-brand-color-border: var(--ui-accent); --slds-c-button-brand-text-color: var(--ui-surface); --slds-c-button-brand-color-background-hover: var(--ui-accent-dark); --slds-c-button-brand-color-border-hover: var(--ui-accent-dark); --slds-c-button-brand-text-color-hover: var(--ui-surface); --slds-c-button-neutral-color-border: var(--ui-filter-border); --slds-c-button-text-color: var(--ui-button-text); --slds-c-button-text-color-hover: var(--ui-button-text); --slds-c-button-text-color-active: var(--ui-button-text); --slds-c-button-radius-border: var(--ui-radius-field); font-weight: 400; }
+/* actions of a row: small bare icons (lightning-button-icon) */
+.ui-row-actions { display: flex; align-items: center; gap: 0.25rem; }
+.ui-button-ready { border-radius: var(--ui-radius-field); box-shadow: 0 2px 6px color-mix(in srgb, var(--ui-accent) 30%, transparent); }
+
+.ui-card { border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-surface); }
+
+.ui-required { color: var(--ui-required); font-weight: 700; }
+
+.ui-sub { display: block; color: var(--ui-text-muted); font-size: var(--ui-size-small); font-weight: 400; }
+
+/* A5 status badges: a colored pill, border and text are darker shades of the same color. E5 to E8 values */
+.ui-badge { --ui-tone: #E5E7EB; display: inline-block; padding: 0.15rem 0.6rem; border: 1px solid color-mix(in srgb, var(--ui-tone) 70%, black); border-radius: var(--ui-radius); background: var(--ui-tone); color: color-mix(in srgb, var(--ui-tone) 32%, black); font-size: var(--ui-size-table); font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.ui-badge-orange { --ui-tone: #F6E3B4; }
+.ui-badge-blue { --ui-tone: #CFE0F5; }
+.ui-badge-pink { --ui-tone: #F6D5E2; }
+.ui-badge-cyan { --ui-tone: #BFE7E3; }
+.ui-badge-violet { --ui-tone: #DDD6F3; }
+.ui-badge-green { --ui-tone: #C9E7C4; }
+.ui-badge-red { --ui-tone: #FDCFCB; }
+.ui-empty-value { color: var(--ui-text-soft); font-style: italic; }
+.ui-gap { padding: 0.1rem 0.45rem; border-radius: var(--ui-radius-pill); background: var(--ui-warn-bg); color: var(--ui-edit-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ui-no { color: var(--ui-error-text); font-weight: 700; }
+
+/* G2, J3, J4 messages in the page (toasts: showNotification) */
+.ui-alert-error { padding: 0.5rem 1rem; border: 1px solid color-mix(in srgb, var(--ui-red) 35%, white); border-radius: var(--ui-radius); background: var(--ui-error-edit); color: var(--ui-error-text); font-weight: 600; }
+.ui-banner-success { padding: 0.6rem 1rem; border: 1px solid var(--ui-border); border-left: 4px solid var(--ui-accent); border-radius: var(--ui-radius); background: var(--ui-accent-soft); color: var(--ui-accent-dark); font-weight: 600; }
+.ui-empty { padding: 0.75rem 1rem; color: var(--ui-text-muted); text-align: center; }

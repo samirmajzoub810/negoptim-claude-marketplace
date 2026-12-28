@@ -1,0 +1,88 @@
+/* negOptim UI kit, Table: tables, group rows, totals, legend, action bar, cards that open. Added by the negOptim plugin, do not edit in a project.
+   Use it with: @import 'c/negoptimUiTable';  The plugin sets the imports of a screen from the classes it uses.
+   Structure and behavior: display rules document of 2026-12-18. Colors and layout: ULiT design style. */
+/* B1 legend */
+.ui-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0 0.25rem; }
+.ui-legend-item { padding: 0.1rem 0.6rem; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-pill); font-size: var(--ui-size-head); font-weight: 700; }
+.ui-legend-readonly { background: var(--ui-readonly-cell); color: var(--ui-text-cell); }
+.ui-legend-edit { border-color: var(--ui-amber); background: var(--ui-edit-head); color: var(--ui-edit-text); }
+.ui-legend-ref { border-color: var(--ui-border); background: var(--ui-ref-head); color: var(--ui-ref-text); }
+
+/* G4 sticky action bar: accent bar on the left, soft gradient */
+.ui-action-bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.6rem 1rem 0.6rem 1.25rem; border: 1px solid color-mix(in srgb, var(--ui-accent) 18%, white); border-left: 4px solid var(--ui-accent); border-radius: 0.875rem; background: linear-gradient(135deg, color-mix(in srgb, var(--ui-accent) 7%, white) 0%, #FFFFFF 70%); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+.ui-counter { color: color-mix(in srgb, var(--ui-accent) 45%, #1F2A4A); font-size: var(--ui-size-counter); font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+
+/* D collapsible card. No overflow: hidden, it would cut the dropdown lists */
+.ui-card-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.25rem; padding: 0.5rem 0.75rem; border-radius: calc(var(--ui-radius) - 1px) calc(var(--ui-radius) - 1px) 0 0; background: var(--ui-accent-band); color: var(--ui-surface); cursor: pointer; }
+.ui-card-collapsed { border-radius: calc(var(--ui-radius) - 1px); }
+.ui-card-toggle { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--ui-surface); font-size: var(--ui-size-key); line-height: 24px; cursor: pointer; }
+.ui-page .ui-card-toggle:focus-visible { outline-color: var(--ui-surface); }
+.ui-card-label { display: block; color: rgba(255, 255, 255, 0.85); font-size: var(--ui-size-small); font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
+.ui-card-value { display: block; font-size: var(--ui-size-key); font-weight: 700; }
+.ui-card-main { min-width: 200px; }
+.ui-deadline { margin-left: auto; padding: 0.3rem 0.9rem; border-left: 4px solid var(--ui-accent); border-radius: var(--ui-radius-field); background: var(--ui-surface); color: var(--ui-text); }
+.ui-deadline-label { display: block; color: var(--ui-text-soft); font-size: var(--ui-size-small); font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
+.ui-deadline-date { font-size: var(--ui-size-deadline); font-weight: 800; font-variant-numeric: tabular-nums; }
+.ui-late { background: var(--ui-late); }
+.ui-late .ui-deadline { border-left-color: var(--ui-red); }
+.ui-late .ui-deadline-date { color: var(--ui-late-text); }
+
+/* C grouped table: each cell draws its right and bottom line, the card draws the frame.
+   Columns share the width; none is narrower than 70px or than its longest word, and ui-scroll scrolls when they do not fit */
+.ui-scroll { overflow: auto; max-height: max(16rem, calc(100vh - 15rem)); border-radius: calc(var(--ui-radius) - 1px); }
+/* the column titles stay visible while the rows scroll in their frame */
+.ui-table thead { position: sticky; top: 0; z-index: 5; }
+.ui-card-header + .ui-scroll { border-radius: 0 0 calc(var(--ui-radius) - 1px) calc(var(--ui-radius) - 1px); }
+.ui-table { width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: var(--ui-size-table); }
+.ui-table th, .ui-table td { height: auto; padding: 0.3rem 0.5rem; border: 0 solid var(--ui-line); border-width: 0 1px 1px 0; color: var(--ui-text-cell); line-height: 1.35; text-align: left; vertical-align: middle; white-space: normal; overflow-wrap: normal; word-break: normal; }
+.ui-table th.ui-col-readonly, .ui-table th.ui-col-edit, .ui-table th.ui-col-ref, .ui-table tbody td { min-width: 70px; }
+.ui-table td { background: var(--ui-readonly-cell); }
+.ui-table tr > :last-child { border-right-width: 0; }
+.ui-table tbody tr:last-child td { border-bottom-width: 0; }
+.ui-table tbody tr:last-child td:first-child { border-bottom-left-radius: calc(var(--ui-radius) - 1px); }
+.ui-table tbody tr:last-child td:last-child { border-bottom-right-radius: calc(var(--ui-radius) - 1px); }
+.ui-table th { color: var(--ui-text-head); font-size: var(--ui-size-base); font-weight: 700; text-transform: none; letter-spacing: normal; vertical-align: top; }
+.ui-table .ui-group { padding: 0.3rem 0.5rem; border-right: 2px solid var(--ui-surface); color: var(--ui-ref-text); font-size: var(--ui-size-small); letter-spacing: 0.5px; text-align: center; text-transform: uppercase; }
+.ui-table .ui-group:last-child { border-right-width: 0; }
+.ui-table .ui-group-slate { background: var(--ui-group-slate); }
+.ui-table .ui-group-orange { background: var(--ui-group-orange); }
+.ui-table .ui-group-cyan { background: var(--ui-group-cyan); }
+.ui-table .ui-group-green { background: var(--ui-group-green); }
+.ui-table th.ui-col-readonly { background: var(--ui-readonly-head); }
+.ui-table th.ui-col-edit { background: var(--ui-edit-head); color: var(--ui-edit-text); }
+.ui-table th.ui-col-ref { background: var(--ui-ref-head); color: var(--ui-ref-text); }
+.ui-table td.ui-col-readonly { background: var(--ui-readonly-cell); }
+.ui-table td.ui-col-edit { background: var(--ui-edit-cell); }
+.ui-table td.ui-col-ref { background: var(--ui-ref-cell); color: var(--ui-ref-text); font-weight: 700; }
+.ui-table .ui-sticky { position: sticky; left: 0; z-index: 3; }
+.ui-table thead .ui-sticky { z-index: 6; }
+.ui-table .ui-number { text-align: right; font-variant-numeric: tabular-nums; }
+.ui-table .ui-row-ok td { background: var(--ui-ok-bg); }
+.ui-table .ui-row-ok td.ui-col-edit { background: var(--ui-ok-edit); }
+.ui-table .ui-row-error td { background: var(--ui-error-bg); }
+.ui-table .ui-row-error td.ui-col-edit { background: var(--ui-error-edit); }
+.ui-table .ui-row-error td:first-child { border-left: 4px solid var(--ui-error-line); }
+.ui-table .ui-row-cancelled td { color: var(--ui-text-muted); }
+.ui-table .ui-row-cancelled td:first-child { text-decoration: line-through; }
+.ui-table .ui-total td { border-bottom: 2px solid var(--ui-total-line); background: var(--ui-total-bg); color: var(--ui-total-text); font-size: var(--ui-size-head); font-weight: 700; }
+.ui-table .ui-total td.ui-key { font-size: var(--ui-size-table); font-weight: 800; font-variant-numeric: tabular-nums; }
+
+/* group levels: rows grouped in one table, each group row carries its totals */
+.ui-table .ui-level { cursor: pointer; }
+.ui-table .ui-level td { padding: 0.4rem 0.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ui-table .ui-level-1 td { border-color: var(--ui-accent-band); background: var(--ui-accent-band); color: var(--ui-surface); }
+.ui-table .ui-level-2 td { background: color-mix(in srgb, var(--ui-accent) 10%, white); color: var(--ui-accent-dark); }
+.ui-table .ui-level-3 td { background: color-mix(in srgb, var(--ui-accent) 4%, white); color: var(--ui-accent-dark); font-weight: 600; }
+.ui-table .ui-level-late td { border-color: var(--ui-late); background: var(--ui-late); }
+.ui-level-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
+.ui-level-2 .ui-level-name { padding-left: 1rem; }
+.ui-level-3 .ui-level-name { padding-left: 2rem; }
+.ui-level-toggle { --slds-c-icon-color-foreground-default: currentColor; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.ui-page .ui-level-1 .ui-level-toggle:focus-visible { outline-color: var(--ui-surface); }
+/* translucent on the dark band, accent tint on the light ones */
+.ui-level-info { padding: 0.1rem 0.5rem; border-radius: var(--ui-radius-pill); background: rgba(255, 255, 255, 0.16); color: var(--ui-surface); font-size: var(--ui-size-small); font-weight: 600; white-space: nowrap; }
+.ui-level-2 .ui-level-info, .ui-level-3 .ui-level-info { background: var(--ui-accent-soft-hover); color: var(--ui-accent-dark); }
+.ui-table .ui-level-late .ui-level-info { background: rgba(255, 255, 255, 0.16); color: var(--ui-surface); }
+
+/* empty message inside a table */
+.ui-table td.ui-empty { padding: 0.75rem 1rem; color: var(--ui-text-muted); text-align: center; }

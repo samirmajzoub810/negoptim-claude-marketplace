@@ -1,4 +1,4 @@
-// The pattern and syntax-tree check of the code changed since the snapshot. Used by gate.mjs (Stop and pre-deploy hooks)
+// The pattern and syntax-tree check of the code changed since the starting commit. Used by gate.mjs (Stop and pre-deploy hooks)
 // and by report.mjs (the /negoptim-standards:check command), so both run exactly the same check.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,7 @@ export function expandPaths(root, paths) {
     return out;
 }
 
-// paths (audit only): check these files or folders whole, instead of the lines changed since the snapshot.
+// paths (audit only): check these files or folders whole, instead of the lines changed since the starting commit.
 export function runChecker(root, { trigger = 'gate', sessionId = null, paths = null } = {}) {
     const scope = paths ? { mode: 'audit', files: new Map(expandPaths(root, paths).map((f) => [f, 'all'])), note: '' } : computeScope(root, packageDirs(root));
     if (scope.mode === 'none') return { status: 3, text: scope.note, scope, findings: [], notes: [], undecided: 0 };

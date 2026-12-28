@@ -1,5 +1,5 @@
 ---
-description: Run the negOptim checks now (rule scanner and AI review) on the code changed since the snapshot. Results in the chat; no file is written.
+description: Run the negOptim checks now (rule scanner and AI review) on the code changed since the starting commit. Results in the chat; no file is written.
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs":*)
 disable-model-invocation: true
 ---

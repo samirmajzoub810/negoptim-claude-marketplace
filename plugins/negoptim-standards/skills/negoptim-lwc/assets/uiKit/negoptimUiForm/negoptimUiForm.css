@@ -1,0 +1,30 @@
+/* negOptim UI kit, Form: fields, forms, filters, multi-select, pop-ups. Added by the negOptim plugin, do not edit in a project.
+   Use it with: @import 'c/negoptimUiForm';  The plugin sets the imports of a screen from the classes it uses.
+   Structure and behavior: display rules document of 2026-12-18. Colors and layout: ULiT design style. */
+/* B3, B4 fields: classes for lightning-input, lightning-combobox, lightning-textarea */
+.ui-field { --slds-c-input-color-border: var(--ui-field-border); --slds-c-input-radius-border: var(--ui-radius-field); --slds-c-input-color-border-focus: var(--ui-accent); --slds-c-input-shadow-focus: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 25%, transparent); --slds-c-textarea-color-border: var(--ui-field-border); --slds-c-textarea-radius-border: var(--ui-radius-field); display: block; font-size: var(--ui-size-table); }
+.ui-field-warn { --slds-c-input-color-border: var(--ui-warn-border); --slds-c-input-color-background: var(--ui-warn-bg); --slds-c-textarea-color-border: var(--ui-warn-border); --slds-c-textarea-color-background: var(--ui-warn-bg); }
+.ui-check { display: inline-block; padding: 0.1rem 0.6rem; border: 1px solid transparent; border-radius: var(--ui-radius-pill); font-weight: 600; }
+.ui-check-todo { border-color: var(--ui-warn-line); background: var(--ui-warn-bg); color: var(--ui-edit-text); }
+.ui-check-done { border-color: var(--ui-border); background: var(--ui-accent-soft); color: var(--ui-ok-text); }
+.ui-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem 1rem; }
+.ui-form-wide { grid-column: 1 / -1; }
+.ui-form + .ui-button { margin-top: 0.75rem; }
+
+/* I filter bar: tinted card, fields of equal width, their bottoms aligned; and multi-select */
+.ui-filters { display: grid; grid-auto-flow: row dense; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; gap: 0.75rem 1rem; padding: 0.875rem 1.25rem 1rem; border: 1px solid var(--ui-filter-border); border-radius: 1rem; background: color-mix(in srgb, var(--ui-accent) 3%, white); font-size: var(--ui-size-table); }
+.ui-filter { min-width: 0; --ui-field-border: var(--ui-filter-border); }
+.ui-filter-label { display: block; margin-bottom: 0.25rem; color: var(--ui-text-muted); font-size: var(--ui-size-small); font-weight: 700; }
+.ui-filter-actions { grid-column: span 2 / -1; display: flex; justify-content: flex-end; gap: 0.5rem; white-space: nowrap; }
+.ui-result-count { grid-column: 1 / span 2; justify-self: start; color: var(--ui-text-muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ui-multi { position: relative; }
+.ui-multi-button { width: 100%; min-height: 32px; padding: 0 0.75rem; border: 1px solid var(--ui-filter-border); border-radius: var(--ui-radius-field); background: var(--ui-surface); color: var(--ui-text); font-size: var(--ui-size-table); text-align: left; cursor: pointer; }
+.ui-multi-active { border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--ui-accent-dark); font-weight: 700; }
+.ui-multi-panel { position: absolute; top: 100%; left: 0; z-index: 20; width: 320px; margin-top: 0.25rem; padding: 0.5rem; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-surface); box-shadow: rgba(0, 0, 0, 0.2) 0 4px 12px; }
+.ui-multi-list { max-height: 220px; overflow-y: auto; }
+.ui-multi-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 0.5rem; }
+
+/* pop-up (Salesforce modal markup, outside ui-page): Cancel then the main action, bottom right */
+.ui-modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.ui-focus-guard { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.ui-modal-body { display: flex; flex-direction: column; gap: 0.75rem; }

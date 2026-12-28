@@ -134,20 +134,21 @@ function reviewTable(root, { title, intro, r, ai }) {
         notFixed.push({ id: x.decisionId, problem: x.problem, why: doc ? `No approved option fits: ${doc.why} (undecided.md)` : `Open: ${x.fix}`, file: rel(root, x.file), by: 'AI review' });
     }
     const found = new Set(notFixed.map((n) => n.id));
-    const passed = AREAS.map((a) => ({ name: a.name, rules: files.some((f) => a.match.test(f)) ? a.rules.filter((id) => !found.has(id)) : [] })).filter((a) => a.rules.length);
-    const scanner = r.status === 3 ? `could not run (${esc(r.text)})` : (r.findings || []).some((x) => x.level === 'ERROR') ? 'findings' : 'passed';
+    const passed = AREAS.map((a) => ({ name: a.name, rules: !r.off && files.some((f) => a.match.test(f)) ? a.rules.filter((id) => !found.has(id)) : [] })).filter((a) => a.rules.length);
+    const scanner = r.off ? 'not run: the developer switched it off' : r.status === 3 ? `could not run (${esc(r.text)})` : (r.findings || []).some((x) => x.level === 'ERROR') ? 'findings' : 'passed';
     return [
         `# ${title}`, '',
         `${intro} · ${files.length} file(s) · rule scanner: ${scanner} · AI review: ${esc(ai.text)}`, '',
         '## Not fixed', '',
         ...(notFixed.length ? ['| Rule | Issue | Why it is not fixed | File | Found by |', '|---|---|---|---|---|',
             ...notFixed.map((n) => `| ${esc(n.id)} | ${esc(n.problem)} | ${esc(n.why)} | ${esc(path.basename(n.file))} | ${n.by} |`)]
-            : ['| Result |', '|---|', '| Nothing: every finding was fixed. |']),
+            : ['| Result |', '|---|', r.off ? '| Nothing found, but the rule scanner did not run. |' : '| Nothing: every finding was fixed. |']),
         '',
         '## Checked and passed', '',
         ...(passed.length ? ['| Area | Rules checked and passed |', '|---|---|', ...passed.map((a) => `| ${a.name} | ${a.rules.join(', ')} (${a.rules.length}) |`),
             ...(ai.status === 'pass' ? [`| AI review | every decision of the skills for these files |`] : [])]
-            : ['| Result |', '|---|', '| No file the rule scanner checks was changed. |']),
+            : r.off && ai.status === 'pass' ? ['| Area | Rules checked and passed |', '|---|---|', '| AI review | every decision of the skills for these files |']
+            : ['| Result |', '|---|', r.off ? '| No rule was checked: the developer switched the rule scanner off. |' : '| No file the rule scanner checks was changed. |']),
         '',
         `Cases for the Tech Lead: [undecided.md](undecided.md). The code changes themselves are in git.`, ''
     ].join('\n');
@@ -186,6 +187,7 @@ export function recordDeployResult(root, result) {
 export function aiResult(root, a, started, cfg = {}) {
     if (a === 'skipped') return { status: 'skipped', text: 'not run yet: the rule scanner findings come first', findings: [], newUndecided: 0 };
     if (cfg.aiReview === 'off') return { status: 'off', text: 'switched off in .negoptim-standards.json', findings: [], newUndecided: 0 };
+    if (a === 'auto-off') return { status: 'off', text: 'not run: the developer switched the automatic review off', findings: [], newUndecided: 0 };
     if (!a) return { status: 'off', text: 'not run', findings: [], newUndecided: 0 };
     const logP = path.join(root, '.negoptim', 'findings.log');
     const entry = fs.existsSync(logP) ? fs.readFileSync(logP, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } })

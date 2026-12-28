@@ -1,0 +1,25 @@
+/* negOptim UI kit, Box: boxes with figures. Added by the negOptim plugin, do not edit in a project.
+   Use it with: @import 'c/negoptimUiBox';  The plugin sets the imports of a screen from the classes it uses.
+   Structure and behavior: display rules document of 2026-12-18. Colors and layout: ULiT design style. */
+/* KPI boxes, under the header and above the filters. Layout of the negOptim Toolkit (nToolkit indicatorsBox): caption, short
+   dash, big value, large icon on the right; on hover the box fills with its color. */
+.ui-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.6rem; }
+.ui-kpi { --ui-kpi: var(--ui-accent); --ui-kpi-fill: var(--ui-kpi); position: relative; z-index: 0; display: flex; flex-direction: column; justify-content: center; min-height: 4.75rem; padding: 0.75rem 4.5rem 0.75rem 1rem; overflow: hidden; border: 1px solid color-mix(in srgb, var(--ui-kpi) 22%, white); border-radius: 0.75rem; background: linear-gradient(135deg, color-mix(in srgb, var(--ui-kpi) 6%, white) 0%, #FFFFFF 75%); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease; }
+.ui-kpi::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--ui-kpi-fill); opacity: 0; transition: opacity 0.2s ease; }
+.ui-kpi-negative { --ui-kpi: var(--ui-red); }
+.ui-kpi-review { --ui-kpi: var(--ui-amber); --ui-kpi-fill: color-mix(in srgb, var(--ui-amber) 75%, black); }
+.ui-kpi-label { margin-bottom: 0.4rem; color: var(--ui-text-muted); font-size: 0.8rem; font-weight: 500; line-height: 1.3; transition: color 0.2s ease; }
+.ui-kpi-label::after { content: ''; display: block; width: 1.5rem; height: 3px; margin-top: 0.4rem; border-radius: 2px; background: var(--ui-kpi); transition: background 0.2s ease; }
+.ui-kpi-value { color: color-mix(in srgb, var(--ui-kpi) 45%, #1F2A4A); font-size: 1.6rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; transition: color 0.2s ease; }
+.ui-kpi-icon { position: absolute; inset: 0 0.8rem 0 auto; display: flex; align-items: center; opacity: 0.9; pointer-events: none; --slds-c-icon-color-foreground-default: var(--ui-kpi); }
+@media (hover: hover) {
+    .ui-kpi:hover { border-color: var(--ui-kpi-fill); box-shadow: 0 6px 16px rgba(16, 24, 40, 0.12); transform: translateY(-1px); }
+    .ui-kpi:hover::before { opacity: 1; }
+    .ui-kpi:hover .ui-kpi-label, .ui-kpi:hover .ui-kpi-value { color: #FFFFFF; }
+    .ui-kpi:hover .ui-kpi-label::after { background: #FFFFFF; }
+    .ui-kpi:hover .ui-kpi-icon { --slds-c-icon-color-foreground-default: #FFFFFF; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ui-kpi, .ui-kpi::before, .ui-kpi-label, .ui-kpi-label::after, .ui-kpi-value { transition: none; }
+    .ui-kpi:hover { transform: none; }
+}

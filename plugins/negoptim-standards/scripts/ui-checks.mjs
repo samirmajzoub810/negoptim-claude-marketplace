@@ -3,12 +3,9 @@
 // All are warnings; "rules": { "ui-*": "error" } in .negoptim-standards.json makes every one of them an error.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { PARTS, LEGACY, kitDir, partCss, importsOf } from './kit-css.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-export const KIT_MODULES = ['negoptimUi', 'negoptimUiHelper'];
-export const kitDir = [path.join(here, '..', 'skills'), path.join(here, '..', '.claude', 'skills')]
-    .map((d) => path.join(d, 'negoptim-lwc', 'assets', 'uiKit')).find((d) => fs.existsSync(d)) || null;
+export const KIT_MODULES = [...PARTS, 'negoptimUiHelper'];
 const read = (p) => { try { return fs.readFileSync(p, 'utf8').replace(/\r/g, ''); } catch { return ''; } };
 const blank = (s) => s.replace(/[^\n]/g, ' ');
 const lineAt = (s, i) => s.slice(0, i).split('\n').length;
@@ -83,6 +80,15 @@ function checkHtml(raw, js, report) {
     const warned = [...js.matchAll(/([^\n?:;=(){}]+)\?\s*['"][^'"\n]*\bui-field-warn\b/g)].map((m) => m[1].trim());
     if (field && warned.length && warned.every((c) => /^(return\s+)?!*[\w.]*(error|problem|invalid|issue)\w*$/i.test(c)))
         report('ui-field', field.line, 'a required empty field has ui-field-warn as soon as the form opens, not only after a refused save');
+    for (const n of nodes) {
+        if (/^(div|section|article|li|span)$/.test(n.tag) && !/\bui-kpi/.test(n.attrs) && has(n, /class="[^"]*(?<![\w-])(?!ui-)[\w-]*(?:kpi|indicator)[\w-]*/i) && !inside(n, (p) => has(p, /\bui-kpi\b(?!-)/))) report('ui-kpi', n.line, 'a box with a figure has the standard layout: ui-kpis > ui-kpi with ui-kpi-icon, ui-kpi-label and ui-kpi-value (negoptim-toolkit, section 4)');
+        if (has(n, /\bui-kpi\b(?!-)/)) {
+            if (!inside(n, (p) => has(p, /\bui-kpis\b/))) report('ui-kpi', n.line, 'boxes are inside <div class="ui-kpis">');
+            for (const part of ['ui-kpi-label', 'ui-kpi-value']) if (!contains(n, (c) => has(c, new RegExp(`\\b${part}\\b`)))) report('ui-kpi', n.line, `the box has no ${part}`);
+        }
+        if (n.tag === 'lightning-icon' && inside(n, (p) => has(p, /\bui-kpi-icon\b/)) && !has(n, /size="large"/)) report('ui-kpi', n.line, 'the icon of a box has size="large"');
+        if (n.tag.startsWith('ntoolkit-') && (has(n, /\bui-kpi/) || inside(n, (p) => has(p, /\bui-kpi/)))) report('ui-kpi', n.line, 'a Toolkit box has its own layout: no ui-kpi class on or around it');
+    }
     need(/\bui-kpi-(label|value)\b/, /\bui-kpi-icon\b/, 'ui-kpi', 'a KPI box has its icon: <span class="ui-kpi-icon"><lightning-icon …></span>');
     // a cell whose whole content is conditional, without lwc:else
     const cells = nodes.filter((n) => n.tag === 'td');
@@ -132,6 +138,7 @@ function checkCss(raw, kitClasses, report) {
 // report(id, line, message)
 export function checkScreen(file, raw, report) {
     const dir = path.dirname(file), name = path.basename(dir), text = raw.replace(/\r/g, '');
+    if (name === LEGACY) return; // the one-file kit of older projects
     if (KIT_MODULES.includes(name)) {
         const asset = kitDir && read(path.join(kitDir, name, path.basename(file)));
         if (asset && asset !== text) {
@@ -141,14 +148,15 @@ export function checkScreen(file, raw, report) {
         return;
     }
     const css = read(path.join(dir, `${name}.css`));
-    const hasKit = /@import\s+['"]c\/negoptimUi['"]/.test(css);
-    if (!hasKit) {
+    const imports = importsOf(css);
+    if (!imports.length) {
         // line 1, so it is reported for new screens only
         if (path.basename(file) === `${name}.html` && /<(table|input|select|textarea|button|lightning-(?!formatted-)[\w-]+)\b/.test(text))
-            report('ui-kit', 1, `new screen without the negOptim design: put @import 'c/negoptimUi'; at the top of ${name}.css and use the ui-* classes (negoptim-lwc, section 10)`);
+            report('ui-kit', 1, `new screen without the negOptim design: put @import 'c/negoptimUiBase'; at the top of ${name}.css and use the ui-* classes (negoptim-lwc, section 10)`);
         return;
     }
-    const kitCss = read(path.join(dir, '..', 'negoptimUi', 'negoptimUi.css')) || (kitDir ? read(path.join(kitDir, 'negoptimUi', 'negoptimUi.css')) : '');
+    const parts = PARTS.map((p) => read(path.join(dir, '..', p, `${p}.css`)) || partCss(p)).join('\n');
+    const kitCss = (imports.includes(LEGACY) && read(path.join(dir, '..', LEGACY, `${LEGACY}.css`))) || parts;
     const classes = (s) => new Set([...s.matchAll(/\.(ui-[a-z0-9-]+)/g)].map((m) => m[1]));
     const kitClasses = classes(kitCss), known = new Set([...kitClasses, ...classes(css)]);
     if (file.endsWith('.css')) { checkCss(text, kitClasses, report); return; }

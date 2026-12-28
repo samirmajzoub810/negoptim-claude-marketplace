@@ -4,6 +4,35 @@ All notable changes to the **negoptim-standards** plugin. Newest first. Versions
 
 To get a release: `claude plugin marketplace update negoptim`, then `claude plugin update negoptim-standards@negoptim`, then restart Claude Code. With auto-update on (see the [README](README.md)) it arrives by itself when Claude Code starts.
 
+## [1.20.0] - 2026-12-28
+**In short:** the code is checked when Claude finishes, no longer after each edit, each developer can switch the automatic checks, commits replace the hidden snapshots, a skill for boxes with figures and the negOptim Toolkit, and shared styles in four parts.
+
+### Added
+- `/negoptim-standards:validation on|off [checker|ai]`: the automatic checks (rule checker and AI review) for one developer in one project, both together or one of them. Both are on by default, and every session start says what is off. With the checker off, a deployment does not wait for rule violations, but the code stays pending until the checker is on again. `/negoptim-standards:check` always runs both. Only a person can use the command; strict projects ignore it, and org protection is not affected.
+- One line when Claude finishes and the changed code has had no AI review yet. It comes back only when the code changes.
+- Checker warnings: colors outside the ULiT list in a Grid Settings template (`ui-color`), a new label with a very general name, which could replace the text of an existing one in the org (`cfg-label`), and grid amounts that would lose their currency sign (`ui-format`). A template that is not valid JSON is an error (`lwh-grid`).
+- Skill `negoptim-toolkit`, loaded when a request mentions the Toolkit, KPI or boxes. Claude first checks whether the org has the negOptim Toolkit with the standard box layout (`boxes-org.mjs`; nothing is saved in the org). If so, it reuses the Toolkit box for number, currency and percent fields of a record; otherwise, and for totals and counts, it makes its own boxes with the same layout. The user can choose either. Boxes with another markup than the standard one are a warning. A Toolkit field that would stay hidden is an error, `aggregateBoxes` a warning (`ui-kpi`).
+### Changed
+- New Grid Settings template: Claude asks only for the object and the columns. The rest has defaults, which Claude names so that they can be declined.
+- Grid Settings tables have a header, filters on up to 3 picklist columns and the number of rows by default. Actions such as New or Export come only when asked for. A table inside a tab or panel gets a small title in place of the full header. For a table with amounts, Claude suggests boxes with the totals in its question.
+- Changes are compared with a commit, no longer with a hidden snapshot. After a successful deployment the plugin commits the deployed files, and only those, on the present branch, without pushing. That commit is the new starting point.
+- Uncommitted work from before the session is checked too. The developer is told at the start, and committing it takes it out.
+- `/negoptim-standards:snapshot` is now `/negoptim-standards:changes`.
+- When Claude finishes, errors and design warnings it has not seen yet go back to it, once per finish, and only for files that changed since the last finish. Documented cases do not. What is still left is shown to the developer, now also after Claude was sent back.
+- The shared styles are split into `c/negoptimUiBase`, `c/negoptimUiTable`, `c/negoptimUiForm` and `c/negoptimUiBox`. A screen imports only what it uses: the plugin sets the imports from the classes, when Claude finishes and before a deployment. A missing part is an error, an unused one a warning (`css-kit`). The look is the same. Screens that use the single file `c/negoptimUi` keep it.
+- Boxes with figures (`ui-kpi`) have the layout of the negOptim Toolkit: caption with a short dash, larger value, large icon on the right, filled on hover. The class names are the same. A project that already has `c/negoptimUi` keeps its version.
+- The AI review uses Claude Sonnet 5.6 by its exact name, so it does not change by itself when a newer Sonnet appears.
+- The check before every deployment and the strict mode (`"enforcement": "block"`) at the end of a session are unchanged.
+### Removed
+- The check after each edit. In a comparison of 27 sessions on three small tickets, the code was equally good without it.
+### Fixed
+- Work older than about two weeks without a deployment could pass unchecked: git's own clean-up deleted the hidden snapshot the changes were compared with. Commits do not have this problem.
+- A successful deployment was not noticed when the Salesforce CLI ended with an error code, for example because of a warning of another CLI plugin.
+- Redrawn Grid Settings tables show the currency sign: the amounts of negOptim are number fields, which the skill did not say. Found with real invoices.
+- The check of the org for Grid Settings also works where negOptim is source code and not a package: it lists the templates, tells whether a redraw works and gives the names, which have no prefix there.
+- The commit after a deployment no longer fails, or covers only a part, when the command shortened its output: the plugin asks Salesforce which files were deployed.
+- `TestDataFactory` may be `@isTest public` (`apx-tcls`): the test classes have to call it.
+
 ## [1.19.1] - 2026-12-24
 ### Fixed
 - A new grid settings template asks for pale picklist colors: dark ones made the status badges hard to read.

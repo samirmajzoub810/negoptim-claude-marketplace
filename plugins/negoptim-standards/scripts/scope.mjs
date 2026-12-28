@@ -1,12 +1,10 @@
 // Which code did this session change? Only those lines are validated.
 //
-// The SessionStart hook (on startup and /clear only, not on compaction or resume) records a baseline: a snapshot of
-// the whole working tree (committed, staged, unstaged and untracked-but-not-ignored files), written as a git tree
-// object through a temporary index outside the repository. The developer's files, real index, branches and stash are
-// not changed. Everything that was already there is then excluded, so existing code is never reported. At check time,
-// only lines added or modified since the baseline are in scope. Files created in the session are in scope as a whole.
+// The SessionStart hook (on startup and /clear only, not on compaction or resume) records the starting point: the latest
+// commit. Everything changed since that commit is in scope, committed or not. Uncommitted work that was already there is
+// in scope too: the developer is told at the start, and committing it takes it out (ownWorkSince). After a successful
+// deployment the deployed files are committed (deploy-commit.mjs) and that commit is the new starting point.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { stateDir } from './project.mjs';
@@ -31,26 +29,55 @@ export function readSession(root) {
 }
 const readSessionSafe = (root) => { try { return readSession(root); } catch { return null; } };
 
-// Tree object of the whole working tree. The temporary index starts as a copy of the real one, so git only re-hashes
-// files whose stat data changed (fast on large repositories). Returns '' when git fails.
-function snapshotTree(root) {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'negoptim-snap-'));
-    try {
-        const indexFile = path.join(tmp, 'index');
-        const realIndex = git(root, ['rev-parse', '--git-path', 'index']).stdout.trim();
-        if (realIndex && fs.existsSync(path.resolve(root, realIndex))) fs.copyFileSync(path.resolve(root, realIndex), indexFile);
-        const env = { ...process.env, GIT_INDEX_FILE: indexFile };
-        if (git(root, ['add', '-A'], { env }).status !== 0) return '';
-        const tree = git(root, ['write-tree'], { env });
-        return tree.status === 0 ? tree.stdout.trim() : '';
-    } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
+const isCommit = (root, id) => Boolean(id) && (id === EMPTY_TREE || git(root, ['cat-file', '-t', id]).stdout.trim() === 'commit');
+const zlist = (out) => out.split('\0').filter(Boolean);
+
+// Files under dirs that differ from the latest commit (staged, unstaged or untracked, not ignored), relative to root.
+export function uncommitted(root, dirs) {
+    const tracked = zlist(git(root, ['diff', '--name-only', '--no-renames', '-z', '--relative', headOrEmpty(root), '--', ...dirs]).stdout);
+    const untracked = zlist(git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...dirs]).stdout);
+    return [...new Set([...tracked, ...untracked])].filter((f) => fs.existsSync(path.join(root, f)));
+}
+// their content ids, computed only: nothing is written to the repository
+function contentIds(root, files) {
+    if (!files.length) return {};
+    const ids = git(root, ['hash-object', '--stdin-paths'], { input: files.join('\n') + '\n' }).stdout.split('\n').filter(Boolean);
+    return ids.length === files.length ? Object.fromEntries(files.map((f, i) => [f, ids[i]])) : {};
+}
+// The developer commits the work that was there before the session: the starting point moves past every such commit, as
+// long as it holds nothing but that work, unchanged.
+function ownWorkSince(root, base, own) {
+    if (!own || !Object.keys(own).length) return base;
+    const range = base === EMPTY_TREE ? ['HEAD'] : [`${base}..HEAD`];
+    let at = base;
+    for (const c of git(root, ['rev-list', '--reverse', ...range]).stdout.split('\n').filter(Boolean)) {
+        if (git(root, ['rev-parse', '-q', '--verify', `${c}^2`]).status === 0) break; // a merge
+        const rows = zlist(git(root, ['diff-tree', '-r', '-z', '--no-renames', '--relative', at, c]).stdout);
+        let only = true;
+        for (let i = 0; i + 1 < rows.length; i += 2) {
+            const [, , , id, status] = rows[i].split(' ');
+            if (/\.(cls|trigger|js|html|css|cmp|page|component|xml)$/i.test(rows[i + 1]) && status !== 'D' && own[rows[i + 1]] !== id) { only = false; break; }
+        }
+        if (!only) break;
+        at = c;
     }
+    return at;
+}
+// The commit the working tree is compared with.
+function startingPoint(root, session) {
+    let base = session?.baseline || headOrEmpty(root), note = '';
+    if (!isCommit(root, base)) {
+        // versions before 1.20.0 recorded a snapshot; or the commit is gone (amended, then cleaned up by git after a month).
+        // Then an older commit is used, so that more is checked rather than nothing.
+        base = isCommit(root, session.head) ? session.head : git(root, ['rev-list', '-1', `--before=${session.startedAt}`, 'HEAD']).stdout.trim() || EMPTY_TREE;
+        note = 'The recorded starting point no longer exists: an earlier commit is used.';
+    }
+    return { base: ownWorkSince(root, base, session?.own), note };
 }
 
 // True when every HEAD move since `from` was an ordinary commit made here (reflog). A pull, merge, checkout, reset or
 // rebase brings in code that is not the developer's pending work, so it returns false.
-// A snapshot taken before the repository's first commit has no HEAD (EMPTY_TREE): then the whole reflog, down to the
+// A session started before the repository's first commit has no HEAD (EMPTY_TREE): then the whole reflog, down to the
 // initial commit, must be ordinary commits.
 function onlyCommittedSince(root, from) {
     const entries = git(root, ['log', '-g', '--format=%H%x09%gs', 'HEAD', '--']).stdout.split('\n').filter(Boolean);
@@ -62,51 +89,35 @@ function onlyCommittedSince(root, from) {
     return from === EMPTY_TREE && entries.length > 0;
 }
 
-// Called by the SessionStart hook: records what was already there when the session started.
-// An earlier baseline is kept while nothing but local commits happened since, so uncommitted AND committed work from an
-// earlier session is still checked: neither reopening Claude Code nor committing exempts it.
-// force (after a successful deployment) always records a new baseline.
-// sessionId and reason are recorded in "events" (the last 20), so /negoptim-standards:snapshot can tell whether the current
-// session took a new snapshot ("new"), kept an earlier one ("kept") or was reset by a deployment ("deploy").
-export function startSession(root, { force = false, sessionId = null, reason = null } = {}) {
+// Called by the SessionStart hook: records the latest commit as the starting point.
+// An earlier starting point is kept while nothing but local commits happened since, so uncommitted AND committed work from
+// an earlier session is still checked: neither reopening Claude Code nor committing exempts it.
+// force (after a successful deployment) always records a new one.
+// sessionId and reason are recorded in "events" (the last 20) for /negoptim-standards:changes: "new", "kept" or "deploy".
+// own: the uncommitted work that was there before, as { path: content id }.
+export function startSession(root, { force = false, sessionId = null, reason = null, dirs = ['.'] } = {}) {
     const isGit = inRepo(root);
     const head = isGit ? headOrEmpty(root) : null;
     const prev = readSessionSafe(root);
     const event = (action) => ({ at: new Date().toISOString(), sessionId, action });
     const events = (prev && Array.isArray(prev.events) ? prev.events : []).slice(-19);
     if (!force && prev && prev.git === isGit && (!isGit || (prev.head && prev.baseline && (prev.head === head || onlyCommittedSince(root, prev.head))))) {
-        const kept = { ...prev, events: [...events, event('kept')] };
+        const { untracked, warning, ...rest } = prev; // fields of versions before 1.20.0
+        const kept = { ...rest, ...(isGit ? { baseline: startingPoint(root, prev).base } : {}), events: [...events, event('kept')] };
         stateDir(root);
         fs.writeFileSync(sessionFile(root), JSON.stringify(kept, null, 1));
         return { ...kept, kept: true };
     }
     const info = { startedAt: new Date().toISOString(), git: isGit, head, events: [...events, event(reason || 'new')] };
-    if (info.git) {
-        const tree = snapshotTree(root);
-        info.baseline = tree || headOrEmpty(root);
-        if (!tree) info.warning = 'Snapshot failed: the baseline is HEAD, so uncommitted work from before the session may be checked.';
-        info.untracked = git(root, ['ls-files', '--others', '--exclude-standard']).stdout.split('\n').filter(Boolean);
+    if (isGit) {
+        info.baseline = head;
+        if (!force) info.own = contentIds(root, uncommitted(root, dirs));
     }
     stateDir(root);
     fs.writeFileSync(sessionFile(root), JSON.stringify(info, null, 1));
     return info;
 }
-
-// Lines of an untracked file that differ from its content in the baseline tree ([] = unchanged, 'all' = not in baseline).
-function changedSinceBaseline(root, base, rel) {
-    const blob = git(root, ['rev-parse', '-q', '--verify', `${base}:${rel}`]).stdout.trim();
-    if (!blob) return 'all';
-    if (git(root, ['hash-object', rel]).stdout.trim() === blob) return [];
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'negoptim-old-'));
-    try {
-        const old = path.join(tmp, 'old');
-        fs.writeFileSync(old, spawnSync('git', ['cat-file', 'blob', blob], { cwd: root, maxBuffer: 200e6 }).stdout);
-        const diff = git(root, ['diff', '--no-index', '-U0', '--no-color', '--ignore-cr-at-eol', old, path.resolve(root, rel)]).stdout;
-        return hunkLines(diff);
-    } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-    }
-}
+export const NO_COMMIT = EMPTY_TREE;
 
 const walk = (dir, visit) => {
     if (!fs.existsSync(dir)) return;
@@ -135,8 +146,8 @@ export function computeScope(root, dirs) {
         return { mode: 'modified-files', files, note: 'Not a git repository: whole files modified in this session are checked.' };
     }
 
-    // tracked files: lines added or modified since the baseline (or since HEAD when no session was recorded)
-    const base = session?.baseline || headOrEmpty(root);
+    // tracked files: lines added or modified since the starting point (or since HEAD when no session was recorded)
+    const { base, note } = startingPoint(root, session);
     const diff = git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', '--relative', base]).stdout;
     let current = null;
     for (const line of diff.split('\n')) {
@@ -148,19 +159,15 @@ export function computeScope(root, dirs) {
             if (count > 0) add(current, Array.from({ length: count }, (_, i) => start + i));
         }
     }
-    // untracked files: new ones are checked whole; ones that already existed are checked on their changed lines only
-    const before = new Set(session?.untracked || []);
-    for (const rel of git(root, ['ls-files', '--others', '--exclude-standard']).stdout.split('\n').filter(Boolean)) {
+    // untracked files are checked whole
+    for (const rel of zlist(git(root, ['ls-files', '--others', '--exclude-standard', '-z']).stdout)) {
         const abs = path.resolve(root, rel);
-        if (!underDirs(abs)) continue;
-        if (!before.has(rel)) { add(abs, 'all'); continue; }
-        const changed = changedSinceBaseline(root, base, rel);
-        if (changed === 'all' || changed.length) add(abs, changed);
+        if (underDirs(abs)) add(abs, 'all');
     }
     for (const f of [...files.keys()]) if (!underDirs(f) || !fs.existsSync(f)) files.delete(f);
     const notes = [];
     if (!session) notes.push('No session start was recorded: checking uncommitted changes against HEAD.');
-    if (session?.warning) notes.push(session.warning);
+    if (note) notes.push(note);
     return { mode: session ? 'session' : 'uncommitted', files, note: notes.join(' ') };
 }
 

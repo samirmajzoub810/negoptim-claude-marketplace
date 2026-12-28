@@ -4,7 +4,7 @@
  * Usage: node standards/check-standards.mjs [--root dir] [--config file] [--diff base-ref] [--log file] <file or folder> [...]
  * Prints ERROR / WARN lines with the decision id and the approved alternative. Exit code 1 when an ERROR is found.
  * --diff origin/main: report only lines added or modified since the merge base with that ref (pull request checks).
- * --changed: report only the lines the gate checks (changed since the gate's baseline, or since HEAD).
+ * --changed: report only the lines the gate checks (changed since the session's starting commit, or since HEAD).
  * Per-rule switches: "rules": { "<decision id>": "off" | "warn" | "error" } in .negoptim-standards.json (or --config).
  * Lexical checks only: they find common violations fast; they do not prove compliance.
  */
@@ -256,8 +256,9 @@ function checkApex(file, raw) {
 const TEST_METHOD_NAME = /^case\d+_[a-z][A-Za-z0-9]*$/;
 function checkTestClass(file, raw, src) {
     each(/\b(with|without)\s+sharing\b/, src, (m) => add('ERROR', 'apx-share', file, lineOf(src, m.index), 'test classes declare no sharing keyword: @isTest private class <Name>Test'));
-    const decl = /^\s*(?:(public|global|private)\s+)?(?:(?:with|without)\s+sharing\s+)?(?:virtual\s+|abstract\s+)?class\s+\w+/m.exec(src);
-    if (decl && (decl[1] !== 'private' || !/@isTest\s*(?:\([^)]*\))?\s*$/i.test(src.slice(0, decl.index)))) {
+    const decl = /^\s*(?:(public|global|private)\s+)?(?:(?:with|without)\s+sharing\s+)?(?:virtual\s+|abstract\s+)?class\s+(\w+)/m.exec(src);
+    const callable = decl && decl[2] === 'TestDataFactory' && decl[1] === 'public'; // the test classes call it
+    if (decl && ((decl[1] !== 'private' && !callable) || !/@isTest\s*(?:\([^)]*\))?\s*$/i.test(src.slice(0, decl.index)))) {
         add('ERROR', 'apx-tcls', file, lineOf(src, decl.index + decl[0].search(/\S/)), 'test classes are declared @isTest private class <Name>Test');
     }
     each(/@isTest\s*(?:\([^)]*\))?\s+(?:(?:public|private)\s+)?static\s+void\s+(\w+)\s*\(|\bstatic\s+testMethod\s+void\s+(\w+)\s*\(/i, src, (m) => {
@@ -382,9 +383,22 @@ function checkGridRedraw(file, raw) {
     if (!base || !new RegExp(`extends\\s+${base}\\b`).test(raw)) return;
     const at = raw.search(/\bconnectedCallback\s*\(\s*\)\s*\{/);
     if (at >= 0 && !/super\.connectedCallback\(\)/.test(raw)) add('ERROR', 'lwh-grid', file, lineOf(raw, at), 'connectedCallback replaces the one of gridSettingsPlugin: call super.connectedCallback() after setting templateName, or nothing is loaded');
+    const cur = /\bisCurrency\b(?!\s*\|\|)/.exec(raw);
+    if (cur && !/amount\w*fields/i.test(raw)) add('WARN', 'ui-format', file, lineOf(raw, cur.index), 'isCurrency is false when an amount is a number field, as most amounts of negOptim are: the currency sign is then missing. List such fields (AMOUNT_FIELDS in properties.js) and use formatPrice for them. If every amount here is a real Currency field, leave it and say so');
     for (const m of raw.matchAll(/this\.(displayedFields|records)(?=\s*\.)/g)) add('WARN', 'lwh-grid', file, lineOf(raw, m.index), `this.${m[1]} does not exist before negOptim Core 2.77 and is empty while loading: (this.${m[1]} || []), and check the version of the org`);
 }
+// Boxes of the negOptim Toolkit (skill negoptim-toolkit)
+function checkToolkitBoxes(file, raw) {
+    const src = raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+    for (const m of src.matchAll(/<ntoolkit-indicators-box\b((?:"[^"]*"|\{[^}]*\}|[^>"{])*)>/gi)) {
+        const line = lineOf(src, m.index);
+        const hidden = [...m[1].matchAll(/\sfield([1-6])\s*=/g)].map((x) => x[1]).filter((n) => !new RegExp(`\\srender${n}(?![\\w-])`).test(m[1]));
+        if (hidden.length) add('ERROR', 'ui-kpi', file, line, `indicatorsBox does not show ${hidden.map((n) => `field${n}`).join(', ')}: add ${hidden.map((n) => `render${n}`).join(', ')}`);
+    }
+    each(/<ntoolkit-aggregate-boxes\b/i, src, (m) => add('WARN', 'ui-kpi', file, lineOf(src, m.index), 'aggregateBoxes sends its query from the browser: count in own Apex in user mode, and show it in ui-kpi'));
+}
 function checkLwcHtml(file, raw) {
+    checkToolkitBoxes(file, raw);
     each(/<lightning-spinner\b/, raw, (m) => add('ERROR', 'lwc-loading', file, lineOf(raw, m.index), 'use the negOptim loader (negoptim-lwc assets/negoptimLoader.html and .css), not lightning-spinner'));
     each(/\bif:(true|false)=/, raw, (m) => add('ERROR', 'lwh-cond', file, lineOf(raw, m.index), 'use lwc:if / lwc:elseif / lwc:else'));
     each(/\biterator:\w+=/, raw, (m) => add('ERROR', 'lwh-loop', file, lineOf(raw, m.index), 'use for:each'));
@@ -400,7 +414,7 @@ function checkLwcHtml(file, raw) {
 }
 
 function checkLwcBundle(dir) {
-    if (['negoptimUi', 'negoptimUiHelper'].includes(path.basename(dir))) return; // the shared UI kit
+    if (/^negoptimUi(Base|Table|Form|Box|Helper)?$/.test(path.basename(dir))) return; // the shared UI kit
     const files = fs.readdirSync(dir);
     const name = path.basename(dir);
     if (!files.includes('properties.js') && files.some((f) => f.endsWith('.js') && !f.endsWith('.test.js'))) {
@@ -409,9 +423,27 @@ function checkLwcBundle(dir) {
     if (!/^[a-z][a-zA-Z0-9]*$/.test(name)) add('ERROR', 'lwj-name', dir, 1, `component ${name}: lowerCamelCase`);
 }
 
+// Names so general that the org or another team probably has them already: deploying them replaces the text for everybody.
+const GENERAL_LABEL = /^LBL_(All|Status|Total|Totals|Next|Previous|Reset|Apply|Save|Cancel|Delete|Edit|New|Close|Yes|No|OK|Ok|Error|Success|Warning|Info|Name|Date|Type|Page|Search|Filter|Filters|Refresh|Back|Confirm|Add|Remove|Export|Import|Open|View|Details|Actions?|Description|Title|Amount|Supplier|Suppliers|Invoice|Invoices|Product|Products|Loading|Select|None|Other|Comment|Reason|History)$/;
+// The colors of new Grid Settings templates (skill negoptim-grid-settings, section 6)
+const GRID_COLORS = new Set(['#007E75', '#FFFFFF', '#D9ECEA', '#005A54', '#C9E7C4', '#FDCFCB', '#F6E3B4', '#CFE0F5', '#DDD6F3', '#BFE7E3', '#F6D5E2', '#E5E7EB', '#181818', '#F2F8F7']);
+function checkGridTemplate(file, raw) {
+    for (const name of ['Columns', 'Filters', 'Grid_Configuration']) {
+        const m = new RegExp(`<field>(?:\\w+__)?${name}__c</field>\\s*<value[^>]*>([\\s\\S]*?)</value>`).exec(raw);
+        if (!m || !m[1].trim()) continue;
+        const line = lineOf(raw, m.index + m[0].lastIndexOf(m[1]));
+        const text = m[1].replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+        try { JSON.parse(text); } catch { add('ERROR', 'lwh-grid', file, line, `${name} of the template is not valid JSON: the grid does not load`); continue; }
+        const other = [...new Set((text.match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || []).map((c) => c.toUpperCase()).map((c) => (c.length === 4 ? `#${[...c.slice(1)].map((x) => x + x).join('')}` : c)))].filter((c) => !GRID_COLORS.has(c));
+        if (other.length) add('WARN', 'ui-color', file, line, `${other.slice(0, 6).join(', ')} in the template: not a color of the ULiT templates (negoptim-grid-settings, section 6). Keep it only if the user asked for it`);
+    }
+}
+
 function checkXml(file, raw) {
+    if (/Grid_Settings\.[^\\/]+\.md-meta\.xml$/.test(file)) checkGridTemplate(file, raw);
     if (file.endsWith('.labels-meta.xml')) {
         each(/<fullName>([^<]+)<\/fullName>/, raw, (m) => {
+            if (GENERAL_LABEL.test(m[1])) add('WARN', 'cfg-label', file, lineOf(raw, m.index), `label ${m[1]}: such a general name probably exists already in the org or in negOptim (@salesforce/label/Negoptim.${m[1]}). Reuse that one. Deploying this one replaces its text on every screen that uses it`);
             if (!/^(LBL|MSG)_/.test(m[1])) add('ERROR', 'cfg-label', file, lineOf(raw, m.index), `label ${m[1]}: prefix LBL_ (UI text) or MSG_ (messages)`);
         });
     }
@@ -449,9 +481,9 @@ function diffScope(root, ref, against = `${ref}...HEAD`) {
     return out;
 }
 
-// --changed: the lines the gate checks, i.e. changed since the gate's baseline. Next to scope.mjs (inside the plugin) the
+// --changed: the lines the gate checks, i.e. changed since the session's starting commit. Next to scope.mjs (inside the plugin) the
 // gate's own logic is used. Alone (the copy in a repository) it falls back to git: working tree against the recorded
-// baseline or HEAD, plus untracked files that were not there when the baseline was recorded.
+// commit or HEAD, plus untracked files.
 async function changedScope(root) {
     const dirs = fs.existsSync(path.join(root, 'sfdx-project.json'))
         ? JSON.parse(fs.readFileSync(path.join(root, 'sfdx-project.json'), 'utf8')).packageDirectories.map((p) => p.path) : ['force-app'];
@@ -466,9 +498,8 @@ async function changedScope(root) {
     const head = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
     const base = session.baseline || head || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
     const out = diffScope(root, '--changed', base);
-    const before = new Set(session.untracked || []);
     const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 200e6 }).stdout;
-    for (const rel of untracked.split('\n').filter(Boolean)) if (!before.has(rel)) out.set(path.resolve(root, rel), 'all');
+    for (const rel of untracked.split('\n').filter(Boolean)) out.set(path.resolve(root, rel), 'all');
     return out;
 }
 
@@ -527,6 +558,7 @@ if (config.undecidedSyntax !== 'off' && fs.existsSync(path.join(root, '.negoptim
         projectSet = undecided.projectNames(root, dirs);
     }
 }
+const kitCss = await import(new URL('./kit-css.mjs', import.meta.url)).catch(() => null);
 const uiChecks = await import(new URL('./ui-checks.mjs', import.meta.url)).catch(() => null);
 const bundles = new Set();
 for (const f of files) {
@@ -537,6 +569,7 @@ for (const f of files) {
     else if (inLwc && f.endsWith('.html')) { checkLwcHtml(f, raw); checkSldsShared(f, raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '))); bundles.add(path.dirname(f)); }
     else if (inLwc && f.endsWith('.css')) checkLwcCss(f, raw);
     else if (f.endsWith('-meta.xml')) checkXml(f, raw);
+    if (inLwc && /\.(html|css|js)$/.test(f) && !f.endsWith('.test.js')) kitCss?.checkImports(root, f, raw, (line, msg) => add('ERROR', 'css-kit', f, line, msg), (line, msg) => add('WARN', 'css-kit', f, line, msg));
     if (inLwc && /\.(html|css|js)$/.test(f) && !f.endsWith('.test.js')) uiChecks?.checkScreen(f, raw, (id, line, msg) => add('WARN', id, f, line, msg));
     checkPaths(f, raw);
 }

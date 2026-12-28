@@ -8,7 +8,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { computeScope, inScope, changedRanges } from './scope.mjs';
@@ -16,6 +15,7 @@ import { stateDir } from './project.mjs';
 import { REVIEW_DIR, pendingCases, isPendingFor, addUndecided, undecidedNames } from './review-files.mjs';
 import { expandPaths } from './checks.mjs';
 import { isKitFile } from './ui-kit.mjs';
+import { signatureOf, markSeen } from './review-state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // built plugin: ../skills; source tree: ../.claude/skills
@@ -41,7 +41,7 @@ if (!targets.length) { console.log('negOptim AI review: no code was changed in t
 
 // skip files already approved for these exact changed lines
 const reviewed = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
-const signature = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).update(changedRanges(scope.files.get(f))).digest('hex');
+const signature = (f) => signatureOf(f, scope.files.get(f));
 const pending = targets.filter((f) => reviewed[rel(f)] !== signature(f));
 if (!pending.length) { console.log('negOptim AI review: this session\'s changes were already approved.'); process.exit(0); }
 
@@ -112,6 +112,7 @@ function skillsFor(files) {
             add('negoptim-lwc', 'assets/negoptimLoader.html', 'assets/negoptimLoader.css');
             if (/\bui-(action-bar|legend|col-edit|col-ref|row-ok|row-error|level-late)\b|kind:\s*'(edit|ref)'/.test(t)) add('negoptim-line-validation');
             if (/gridSettingsPlugin|grid-settings-plugin/i.test(t)) add('negoptim-grid-settings');
+            if (/<ntoolkit-|\bui-kpi\b/i.test(t)) add('negoptim-toolkit');
         }
         else if (/\/aura\/|\.(page|component)$/.test(p)) add('negoptim-legacy-ui');
         else add('negoptim-metadata');
@@ -136,7 +137,7 @@ const promptFor = (g) => prompt
 
 // The prompt goes in on stdin and the arguments are passed without a shell, so quotes, <, >, & and line breaks in the
 // prompt reach the reviewer unchanged. A shell is used only when claude is a .cmd shim (npm install on Windows).
-const MODEL = 'sonnet';
+const MODEL = 'claude-sonnet-5-6'; // the exact model, so a review does not change when the "sonnet" alias moves on
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'negoptim-review-'));
 // no tools, no settings, hooks, plugins or MCP servers: the reviewer can only read what is in the request
 const args = ['-p', '--model', MODEL, '--tools', '', '--setting-sources', '', '--strict-mcp-config',
@@ -248,6 +249,7 @@ for (const f of advisory) console.log(`WARN [${f.decisionId}] ${f.file}:${f.line
 const log = path.join(stateDir(root), 'findings.log');
 fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), source: 'ai-review', trigger: process.env.NEGOPTIM_TRIGGER || 'pre', sessionId: process.env.NEGOPTIM_SESSION_ID || null, scope: scope.mode, model: MODEL, seconds, costUsd: cost,
     audit: rel(auditFile), files: pending.map(rel), verdict, findings: kept, advisory, suppressed, newUndecided, checkerFindings: checkerFindings.length }) + '\n');
+if (scope.mode !== 'audit') markSeen(root, pending, scope.files);
 if (verdict === 'pass') {
     for (const f of targets) reviewed[rel(f)] = signature(f);
     fs.writeFileSync(stateFile, JSON.stringify(reviewed, null, 1));
